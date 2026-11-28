@@ -400,6 +400,10 @@ def publish(filename: str, content: str) -> str:
             files[GIST_FILE] = {"content": "Your first digest will appear here."}
         r = requests.post("https://api.github.com/gists", headers=headers, timeout=30,
                           json={"description": GIST_DESCRIPTION, "public": False, "files": files})
+    if r.status_code in (401, 403, 404):
+        raise SystemExit(
+            f"GitHub refused to save the page (HTTP {r.status_code}). Check that GIST_TOKEN is "
+            "current and has the Gists permission set to 'Read and write'.")
     r.raise_for_status()
     url = r.json()["html_url"]
     anchor = re.sub(r"[^a-z0-9]+", "-", filename.lower()).strip("-")
