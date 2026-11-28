@@ -468,6 +468,10 @@ def main() -> int:
     since = datetime.now(timezone.utc) - timedelta(hours=cfg["lookback_hours"])
     results = fetch_all(build_feeds(cfg), since)
     problems = sorted({r.feed.source for r in results if not r.ok and not r.feed.is_search})
+    for r in results:
+        if not r.ok:
+            label = f"search: {r.feed.topic}" if r.feed.is_search else r.feed.source
+            print(f"Feed failed ({label}): {r.status} — {r.feed.url}")
     items = merge(results, cfg)
     print(f"Fetched {len(items)} new stories from {sum(r.ok for r in results)} feeds.")
     if not items:
