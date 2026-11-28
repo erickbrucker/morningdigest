@@ -45,6 +45,8 @@ topics:
     search: false
   - name: Copyediting, usage and editing
     search: true
+    # Optional: what to search for, if different from the name.
+    query: copyediting OR "copy editor" OR "style guide" OR "usage" grammar
   - name: Marathon training
     search: true
 
@@ -59,13 +61,10 @@ topics:
 teams:
   - name: DC United
     league: usa.1
-    feeds:
-      - https://www.blackandredunited.com/rss/index.xml
   - name: Manchester City
     league: eng.1
     feeds:
       - https://feeds.bbci.co.uk/sport/football/teams/manchester-city/rss.xml
-      - https://www.bitterandblue.com/rss/index.xml
   - name: FC Barcelona
     league: esp.1
     feeds:
@@ -125,9 +124,5 @@ sources:
     subscribed: true
     home: https://nymag.com
     feeds:
-      # These are the addresses NYMag has used. Run the feed check
-      # (see README) to see which ones work and delete the rest.
       - https://feeds.feedburner.com/nymag/intelligencer
       - https://feeds.feedburner.com/nymag/vulture
-      - https://feeds.feedburner.com/nymag/thecut
-      - https://nymag.com/intelligencer/rss/index.xml

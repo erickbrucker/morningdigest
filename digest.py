@@ -109,7 +109,7 @@ def build_feeds(cfg: dict) -> list[Feed]:
             feeds.append(Feed(url=url, source=s["name"], subscribed=bool(s.get("subscribed"))))
     for t in cfg["topics"]:
         if isinstance(t, dict) and t.get("search"):
-            feeds.append(Feed(url=google_news_feed(t["name"]), source="Web search",
+            feeds.append(Feed(url=google_news_feed(t.get("query") or t["name"]), source="Web search",
                               is_search=True, topic=t["name"]))
     for team in cfg["teams"]:
         for url in team.get("feeds", []) or []:
