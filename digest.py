@@ -88,7 +88,13 @@ def load_config() -> dict:
                          ("timezone", "America/Chicago"), ("title", "The Morning Read"),
                          ("taste", "")):
         cfg.setdefault(key, default)
+    # Teams can be plain names or {name, league, feeds}.
+    cfg["teams"] = [t if isinstance(t, dict) else {"name": str(t)} for t in cfg["teams"]]
     return cfg
+
+
+def team_names(cfg: dict) -> list[str]:
+    return [t["name"] for t in cfg["teams"] if t.get("name")]
 
 
 def google_news_feed(query: str) -> str:
@@ -106,8 +112,10 @@ def build_feeds(cfg: dict) -> list[Feed]:
             feeds.append(Feed(url=google_news_feed(t["name"]), source="Web search",
                               is_search=True, topic=t["name"]))
     for team in cfg["teams"]:
-        feeds.append(Feed(url=google_news_feed(f'"{team}"'), source="Web search",
-                          is_search=True, topic=team))
+        for url in team.get("feeds", []) or []:
+            feeds.append(Feed(url=url, source=f"{team['name']} news", topic=team["name"]))
+        feeds.append(Feed(url=google_news_feed(f'"{team["name"]}"'), source="Web search",
+                          is_search=True, topic=team["name"]))
     return feeds
 
 
@@ -135,16 +143,26 @@ def entry_time(e) -> datetime | None:
 
 
 def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
-    try:
-        r = requests.get(feed.url, timeout=20, headers={"User-Agent": USER_AGENT})
-    except requests.RequestException as ex:
-        return FeedResult(feed, False, f"couldn't connect ({type(ex).__name__})")
+    r = None
+    for attempt in range(3):
+        try:
+            r = requests.get(feed.url, timeout=20, headers={"User-Agent": USER_AGENT})
+        except requests.RequestException as ex:
+            if attempt == 2:
+                return FeedResult(feed, False, f"couldn't connect ({type(ex).__name__})")
+            time.sleep(3)
+            continue
+        if r.status_code in (429, 503) and attempt < 2:
+            time.sleep(8 * (attempt + 1))  # being rate limited: back off and retry
+            continue
+        break
     if r.status_code != 200:
         return FeedResult(feed, False, f"HTTP {r.status_code}")
     parsed = feedparser.parse(r.content)
     entries = parsed.entries or []
     if not entries:
         return FeedResult(feed, False, "no stories in feed (may not be a feed address)")
+    feed_title = clean((parsed.get("feed") or {}).get("title", ""), 60)
 
     cap = PER_SEARCH_CAP if feed.is_search else PER_FEED_CAP
     items: list[Item] = []
@@ -162,6 +180,8 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
         if not title or not link.startswith("http"):
             continue
         source = feed.source
+        if feed.topic and not feed.is_search and feed_title:
+            source = feed_title  # team feeds: show the outlet, e.g. "BBC Sport"
         summary = clean(e.get("summary", "") or e.get("description", ""), 420)
         if feed.is_search:
             src = e.get("source")
@@ -181,8 +201,117 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
 
 
 def fetch_all(feeds: list[Feed], since: datetime) -> list[FeedResult]:
+    regular = [f for f in feeds if not f.is_search]
+    searches = [f for f in feeds if f.is_search]
     with ThreadPoolExecutor(max_workers=8) as pool:
-        return list(pool.map(lambda f: fetch_feed(f, since), feeds))
+        results = list(pool.map(lambda f: fetch_feed(f, since), regular))
+    # Google News limits rapid requests, so web searches go one at a time.
+    for f in searches:
+        results.append(fetch_feed(f, since))
+        time.sleep(1.5)
+    return results
+
+
+# ── Scores and fixtures (ESPN's public scoreboard data) ────────
+
+ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer"
+
+
+def espn_get(path: str, **params) -> dict:
+    r = requests.get(f"{ESPN}/{path}", params=params, timeout=20,
+                     headers={"User-Agent": USER_AGENT})
+    r.raise_for_status()
+    return r.json()
+
+
+def find_team_id(league: str, name: str) -> str | None:
+    data = espn_get(f"{league}/teams")
+    want = re.sub(r"[^a-z]", "", name.lower().replace("fc ", "").replace(" fc", ""))
+    best = None
+    for sport in data.get("sports", []):
+        for lg in sport.get("leagues", []):
+            for t in lg.get("teams", []):
+                team = t.get("team", {})
+                names = [team.get(k, "") for k in ("displayName", "name", "shortDisplayName", "location")]
+                for n in names:
+                    n2 = re.sub(r"[^a-z]", "", n.lower().replace("fc ", "").replace(" fc", ""))
+                    if n2 and (n2 == want or want in n2 or n2 in want):
+                        if n2 == want:
+                            return str(team.get("id"))
+                        best = best or str(team.get("id"))
+    return best
+
+
+def parse_event(ev: dict, team_id: str, tz: ZoneInfo) -> dict | None:
+    try:
+        comp = (ev.get("competitions") or [])[0]
+        sides = comp.get("competitors") or []
+        us = next(c for c in sides if str(c.get("team", {}).get("id")) == team_id)
+        them = next(c for c in sides if c is not us)
+    except (IndexError, StopIteration):
+        return None
+
+    def score(c):
+        s = c.get("score")
+        if isinstance(s, dict):
+            s = s.get("displayValue", s.get("value"))
+        return None if s in (None, "") else str(s).split(".")[0]
+
+    when = datetime.fromisoformat(ev["date"].replace("Z", "+00:00")).astimezone(tz)
+    status = (comp.get("status") or ev.get("status") or {}).get("type", {})
+    home = us.get("homeAway") == "home"
+    opp = them.get("team", {}).get("displayName") or them.get("team", {}).get("name", "?")
+    return {"when": when, "done": bool(status.get("completed")), "home": home, "opp": opp,
+            "us": score(us), "them": score(them), "winner": us.get("winner")}
+
+
+def team_scoreboard(team: dict, tz: ZoneInfo) -> dict:
+    league = team.get("league")
+    out = {"name": team["name"], "last": "", "next": ""}
+    if not league:
+        return out
+    try:
+        tid = team.get("espn_id") or find_team_id(league, team["name"])
+        if not tid:
+            out["last"] = "Couldn't find this team in the scoreboard data"
+            return out
+        tid = str(tid)
+        now = datetime.now(tz)
+        past = [p for p in (parse_event(ev, tid, tz) for ev in espn_get(f"{league}/teams/{tid}/schedule").get("events", [])) if p]
+        played = [p for p in past if p["done"] and p["us"] is not None]
+        if played:
+            g = max(played, key=lambda p: p["when"])
+            try:
+                a, b = int(g["us"]), int(g["them"])
+                res = "W" if a > b else "L" if a < b else "D"
+            except (TypeError, ValueError):
+                res = "W" if g["winner"] is True else "L" if g["winner"] is False else "D"
+            where = "vs" if g["home"] else "at"
+            out["last"] = f"{res} {g['us']}–{g['them']} {where} {g['opp']} ({g['when'].strftime('%b')} {g['when'].day})"
+        upcoming = []
+        try:
+            fx = espn_get(f"{league}/teams/{tid}/schedule", fixture="true").get("events", [])
+            upcoming = [p for p in (parse_event(ev, tid, tz) for ev in fx) if p]
+        except requests.RequestException:
+            pass
+        upcoming = [p for p in upcoming + past if not p["done"] and p["when"] > now]
+        if upcoming:
+            g = min(upcoming, key=lambda p: p["when"])
+            where = "vs" if g["home"] else "at"
+            hour = g["when"].strftime("%I:%M %p").lstrip("0")
+            out["next"] = f"{g['when'].strftime('%a %b')} {g['when'].day}, {hour} {where} {g['opp']}"
+        if not out["last"] and not out["next"]:
+            out["last"] = "Offseason"
+    except (requests.RequestException, ValueError, KeyError) as ex:
+        out["last"] = "Scores unavailable today"
+        print(f"Scoreboard failed for {team['name']}: {ex}")
+    return out
+
+
+def scoreboard(cfg: dict, tz: ZoneInfo) -> list[dict]:
+    teams = [t for t in cfg["teams"] if t.get("league")]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(lambda t: team_scoreboard(t, tz), teams))
 
 
 def norm_title(t: str) -> str:
@@ -218,6 +347,7 @@ Rules:
 - First, group everything worth including into 3 to 6 sections with short plain titles (e.g. "Politics & policy", "Healthcare", "Books & comics", "Soccer", "Music & style").
 - Then pick "top": the 3 biggest, most newsworthy stories of the day for this reader, each from a DIFFERENT section. "Biggest" means real news significance: a major government action, a big development on a niche topic they follow, a coach hired or fired at one of their teams. Not merely the most interesting read. If fewer than 3 sections have genuinely big news, pick fewer.
 - Stories in "top" must not appear again in "sections".
+- The reader always wants soccer news about their teams. Whenever the list has any real news about them (match reports, previews, injuries, transfers, coaching or ownership news), include a section titled exactly "Soccer" with the best 3 to 6 of those stories, at most 2 per team, skipping gambling tips and clickbait.
 - Match interests precisely. A niche interest like "rural health care" needs a story that is actually about it, not general health news.
 - Prefer analysis, explainers and original reporting. Drop near-duplicates: when several outlets cover one event, keep the best one, preferring the reader's subscriptions.
 - Summaries: one or two short sentences in your own words, based only on the headline and summary given. Don't copy sentences. Neutral tone. If the feed gives little detail, keep it short rather than guessing.
@@ -233,7 +363,7 @@ Return ONLY a JSON object, no other text:
 def describe_interests(cfg: dict) -> str:
     topics = [t["name"] if isinstance(t, dict) else str(t) for t in cfg["topics"]]
     lines = ["Interests:"] + [f"- {t}" for t in topics]
-    lines += ["", "Teams:"] + [f"- {t}" for t in cfg["teams"]]
+    lines += ["", "Teams (soccer):"] + [f"- {t}" for t in team_names(cfg)]
     if cfg["avoid"]:
         lines += ["", "Avoid:"] + [f"- {a}" for a in cfg["avoid"]]
     subs = [s["name"] for s in cfg["sources"] if s.get("subscribed")]
@@ -336,7 +466,8 @@ def md_story(x: dict, heading: str) -> str:
     return "\n\n".join(lines)
 
 
-def render_markdown(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str]) -> str:
+def render_markdown(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
+                    scores: list[dict] | None = None) -> str:
     count = len(d["top"]) + sum(len(s["items"]) for s in d["sections"])
     date = now_local.strftime("%A, %B ") + str(now_local.day) + now_local.strftime(", %Y")
     out = [f"# {md_escape(cfg['title'])}",
@@ -344,8 +475,22 @@ def render_markdown(d: dict, cfg: dict, now_local: datetime, n_items: int, probl
     if d["top"]:
         out += ["## Top of the morning", ""]
         out += [md_story(x, "###") + "\n" for x in d["top"]]
-    for s in d["sections"]:
+
+    table = []
+    if scores:
+        table = ["| Team | Last result | Next match |", "|---|---|---|"]
+        table += [f"| **{md_escape(s['name'])}** | {md_escape(s['last']) or '—'} | {md_escape(s['next']) or '—'} |"
+                  for s in scores]
+        table.append("")
+    sections = list(d["sections"])
+    if table and not any(s["title"].strip().lower() == "soccer" for s in sections):
+        sections.insert(0, {"title": "Soccer", "items": []})
+    for s in sections:
         out += ["---", f"## {md_escape(s['title'])}", ""]
+        if table and s["title"].strip().lower() == "soccer":
+            out += table
+            if not s["items"]:
+                out += ["*No big team news today.*", ""]
         out += [md_story(x, "####") + "\n" for x in s["items"]]
     if d["quiet"]:
         out += ["---", f"*Quiet today: {md_escape(', '.join(d['quiet']))}.*", ""]
@@ -443,6 +588,11 @@ def run_check(cfg: dict, dry_run: bool) -> int:
     report = "\n".join([f"# Feed check", "",
                         f"**{len(results) - broken} of {len(results)} feeds working.** "
                         "Delete or fix the broken ones in config.yaml.", ""] + rows)
+    scores = scoreboard(cfg, ZoneInfo(cfg["timezone"]))
+    if scores:
+        report += "\n\n## Scoreboard\n\n| Team | Last result | Next match |\n|---|---|---|\n" + "\n".join(
+            f"| {md_escape(s['name'])} | {md_escape(s['last']) or '—'} | {md_escape(s['next']) or '—'} |"
+            for s in scores)
     print(report)
     if dry_run:
         return 0
@@ -479,7 +629,8 @@ def main() -> int:
         return 0
 
     digest = resolve(choose(items, cfg), items)
-    page = render_markdown(digest, cfg, now_local, len(items), problems)
+    scores = scoreboard(cfg, now_local.tzinfo)
+    page = render_markdown(digest, cfg, now_local, len(items), problems, scores)
     (HERE / "digest.md").write_text(page, encoding="utf-8")
     if args.dry_run:
         print("Dry run: saved digest.md, nothing published.")

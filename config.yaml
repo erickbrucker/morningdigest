@@ -48,15 +48,32 @@ topics:
   - name: Marathon training
     search: true
 
-# Teams you follow. The AI also searches the web for news about
-# each one. Truly big news (a coach fired, a major signing) can make
-# the top three headlines, the same as big news on any other topic.
+# Teams you follow. Every digest gets a scores-and-fixtures table
+# for these, plus a Soccer section with their news. Truly big news
+# (a coach fired, a major signing) can make the top three headlines.
+#   league: the scoreboard league code (eng.1 Premier League,
+#           esp.1 La Liga, ger.1 Bundesliga, usa.1 MLS,
+#           usa.usl.l1 USL League One)
+#   feeds:  team news feeds (optional). Run the feed check to see
+#           which ones work.
 teams:
-  - DC United
-  - Manchester City
-  - FC Barcelona
-  - Union Berlin
-  - Richmond Kickers
+  - name: DC United
+    league: usa.1
+    feeds:
+      - https://www.blackandredunited.com/rss/index.xml
+  - name: Manchester City
+    league: eng.1
+    feeds:
+      - https://feeds.bbci.co.uk/sport/football/teams/manchester-city/rss.xml
+      - https://www.bitterandblue.com/rss/index.xml
+  - name: FC Barcelona
+    league: esp.1
+    feeds:
+      - https://www.barcablaugranes.com/rss/index.xml
+  - name: Union Berlin
+    league: ger.1
+  - name: Richmond Kickers
+    league: usa.usl.l1
 
 # Anything you never want to see.
 avoid:
