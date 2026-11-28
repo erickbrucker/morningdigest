@@ -1,0 +1,44 @@
+name: Morning Digest
+
+on:
+  schedule:
+    - cron: "45 11 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "What to run"
+        type: choice
+        default: digest
+        options:
+          - digest
+          - feed-check
+
+concurrency:
+  group: morning-digest
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: pip install -r requirements.txt
+      - name: Build and publish digest
+        if: github.event_name == 'schedule' || inputs.mode == 'digest'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python digest.py
+      - name: Feed check
+        if: inputs.mode == 'feed-check'
+        run: python digest.py --check
