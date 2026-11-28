@@ -1,0 +1,116 @@
+# ──────────────────────────────────────────────────────────────
+#  Morning Digest settings. Edit this file on GitHub to change
+#  what you get. Lines starting with # are notes and are ignored.
+# ──────────────────────────────────────────────────────────────
+
+# Your time zone, for the date on the page.
+timezone: America/Chicago
+title: The Morning Read
+
+# How many stories to aim for, and how far back to look.
+max_stories: 20
+lookback_hours: 30
+
+# ── Your interests ────────────────────────────────────────────
+# Be as specific as you like. Each line is one interest.
+# "search: true" also searches Google News for that topic across
+# the whole web, not just your sources. That's how niche topics
+# get covered.
+topics:
+  - name: Trump administration
+    search: false
+  - name: Democrats and the Democratic Party
+    search: false
+  - name: Voting reform, redistricting and election law
+    search: true
+  - name: Healthcare policy
+    search: false
+  - name: Rural health care
+    search: true
+  - name: Healthcare in Sweden
+    search: true
+  - name: Housing policy, zoning and housing supply
+    search: true
+  - name: Cuba
+    search: true
+  - name: Graphic novels
+    search: true
+  - name: Literary novels and essays
+    search: false
+  - name: Poetry
+    search: true
+  - name: Rap, rock and folk music
+    search: false
+  - name: Hip clothes, menswear and style
+    search: false
+  - name: Copyediting, usage and editing
+    search: true
+  - name: Marathon training
+    search: true
+
+# Teams you follow. The AI also searches the web for news about
+# each one. Truly big news (a coach fired, a major signing) can make
+# the top three headlines, the same as big news on any other topic.
+teams:
+  - DC United
+  - Manchester City
+  - FC Barcelona
+  - Union Berlin
+  - Richmond Kickers
+
+# Anything you never want to see.
+avoid:
+  - Celebrity gossip
+  - Horse-race polling with no analysis
+  - Listicles and product roundups
+
+# How you like your news. The AI reads this as guidance.
+taste: >
+  I prefer thoughtful analysis, explainers and reported pieces over hot
+  takes. Pieces from my subscriptions get a slight boost when they're
+  on-topic. Keep summaries neutral and short.
+
+# ── Your sources ──────────────────────────────────────────────
+# Add a source by adding a line with its name and feed address.
+# A Substack's feed is its address plus /feed.
+# "subscribed: true" marks the ones you pay for. They're listed at
+# the bottom of every digest, with links.
+sources:
+  - name: The Bulwark
+    subscribed: true
+    home: https://www.thebulwark.com
+    feeds:
+      - https://www.thebulwark.com/feed
+  - name: Slow Boring
+    subscribed: true
+    home: https://www.slowboring.com
+    feeds:
+      - https://www.slowboring.com/feed
+  - name: The New York Times
+    subscribed: true
+    home: https://www.nytimes.com
+    feeds:
+      - https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml
+      - https://rss.nytimes.com/services/xml/rss/nyt/Politics.xml
+      - https://rss.nytimes.com/services/xml/rss/nyt/Health.xml
+      - https://rss.nytimes.com/services/xml/rss/nyt/Upshot.xml
+      - https://rss.nytimes.com/services/xml/rss/nyt/Opinion.xml
+      - https://rss.nytimes.com/services/xml/rss/nyt/Books.xml
+      - https://rss.nytimes.com/services/xml/rss/nyt/Americas.xml
+      - https://rss.nytimes.com/services/xml/rss/nyt/Soccer.xml
+      - https://rss.nytimes.com/services/xml/rss/nyt/FashionandStyle.xml
+  - name: Vox
+    subscribed: true
+    home: https://www.vox.com
+    feeds:
+      - https://www.vox.com/rss/index.xml
+  - name: New York Magazine
+    subscribed: true
+    home: https://nymag.com
+    feeds:
+      # These are the addresses NYMag has used. Run the feed check
+      # (see README) to see which ones work and delete the rest.
+      - https://feeds.feedburner.com/nymag/intelligencer
+      - https://feeds.feedburner.com/nymag/vulture
+      - https://feeds.feedburner.com/nymag/thecut
+      - https://nymag.com/intelligencer/rss/index.xml
