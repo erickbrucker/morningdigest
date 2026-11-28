@@ -266,7 +266,10 @@ def extract_json(text: str) -> dict:
 def choose(items: list[Item], cfg: dict) -> dict:
     import anthropic
 
-    client = anthropic.Anthropic()
+    # Keys that aren't tied to a workspace need the workspace named on each request.
+    workspace = (os.environ.get("ANTHROPIC_WORKSPACE_ID") or "").strip()
+    headers = {"anthropic-workspace-id": workspace} if workspace else None
+    client = anthropic.Anthropic(default_headers=headers)
     model = os.environ.get("CLAUDE_MODEL") or cfg.get("model") or DEFAULT_MODEL
     user = describe_interests(cfg) + "\n\nToday's stories:\n" + describe_items(items)
     last_err = None
@@ -276,6 +279,11 @@ def choose(items: list[Item], cfg: dict) -> dict:
                                          messages=[{"role": "user", "content": user}])
             text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
             return extract_json(text)
+        except anthropic.APIStatusError as ex:
+            if ex.status_code < 500 and ex.status_code != 429:
+                raise SystemExit(f"Claude API refused the request: {ex.message}")
+            last_err = ex
+            time.sleep(10 * (attempt + 1))
         except Exception as ex:  # network hiccup or malformed JSON
             last_err = ex
             time.sleep(5 * (attempt + 1))

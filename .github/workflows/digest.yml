@@ -38,6 +38,7 @@ jobs:
         if: github.event_name == 'schedule' || inputs.mode == 'digest'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
         run: python digest.py
       - name: Feed check
         if: inputs.mode == 'feed-check'
