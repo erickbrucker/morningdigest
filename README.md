@@ -57,7 +57,7 @@ Everything is in **`config.yaml`**. Open it on GitHub and tap the pencil to edit
 
 ## When it runs
 
-At 11:45 UTC: **5:45 am Central in winter, 6:45 am in summer.** To change it, edit the `cron` line in `.github/workflows/digest.yml`.
+Starts at **4:40 am Central all year** (GitHub sometimes runs a few minutes late), so it arrives by about 5. To change it, edit the two `cron` lines in `.github/workflows/digest.yml` and the matching times in the "Pick today's run" step, or ask Claude.
 
 ## What it can't do
 

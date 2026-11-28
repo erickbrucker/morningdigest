@@ -2,7 +2,11 @@ name: Morning Digest
 
 on:
   schedule:
-    - cron: "45 11 * * *"
+    # GitHub schedules are in UTC, so there are two: one for each side of
+    # daylight saving time. The "Pick today's run" step keeps the right one,
+    # so the digest starts at 4:40 am Central all year and arrives by about 5.
+    - cron: "40 10 * * *"   # 4:40 am Central in winter (CST)
+    - cron: "40 9 * * *"    # 4:40 am Central in summer (CDT)
   workflow_dispatch:
     inputs:
       mode:
@@ -27,19 +31,40 @@ jobs:
       GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
     steps:
+      - name: Pick today's run
+        id: when
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHED: ${{ github.event.schedule }}
+        run: |
+          python3 - <<'EOF'
+          import os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          summer = bool(datetime.now(ZoneInfo("America/Chicago")).dst())
+          wanted = "40 9 * * *" if summer else "40 10 * * *"
+          go = os.environ["EVENT"] != "schedule" or os.environ["SCHED"] == wanted
+          print("Running." if go else "Skipping: the other schedule covers today.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"go={'true' if go else 'false'}\n")
+          EOF
+
       - uses: actions/checkout@v4
+        if: steps.when.outputs.go == 'true'
       - uses: actions/setup-python@v5
+        if: steps.when.outputs.go == 'true'
         with:
           python-version: "3.12"
           cache: pip
       - name: Install
+        if: steps.when.outputs.go == 'true'
         run: pip install -r requirements.txt
       - name: Build and publish digest
-        if: github.event_name == 'schedule' || inputs.mode == 'digest'
+        if: steps.when.outputs.go == 'true' && (github.event_name == 'schedule' || inputs.mode == 'digest')
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
         run: python digest.py
       - name: Feed check
-        if: inputs.mode == 'feed-check'
+        if: steps.when.outputs.go == 'true' && inputs.mode == 'feed-check'
         run: python digest.py --check
