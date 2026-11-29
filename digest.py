@@ -172,6 +172,23 @@ def entry_time(e) -> datetime | None:
     return None
 
 
+VIDEO_PATH_RE = re.compile(r"/(video|videos|watch|podcasts?|audio|live-video)/", re.I)
+VIDEO_TITLE_RE = re.compile(r"^(video|watch|listen|podcast|live)\b\s*[:|\-–]", re.I)
+
+
+def is_video_or_audio(e, title: str, link: str) -> bool:
+    """Skip shows, videos and podcast episodes. Substack (e.g. The Bulwark) marks
+    them with an audio or video enclosure; other sites use /video/ links."""
+    media = list(e.get("enclosures") or []) + list(e.get("media_content") or [])
+    for m in media:
+        kind = str(m.get("type") or m.get("medium") or "").lower()
+        if kind.startswith(("audio", "video")):
+            return True
+    if VIDEO_PATH_RE.search(urlparse(link).path):
+        return True
+    return bool(VIDEO_TITLE_RE.match(title))
+
+
 def is_google_news(url: str) -> bool:
     return urlparse(url).netloc.endswith("news.google.com")
 
@@ -252,6 +269,8 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
         title = clean(e.get("title", ""), 220)
         link = e.get("link", "")
         if not title or not link.startswith("http"):
+            continue
+        if is_video_or_audio(e, title, link):
             continue
         raw_summary = e.get("summary", "") or e.get("description", "")
         source = feed.source
