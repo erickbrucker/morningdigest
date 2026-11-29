@@ -1143,6 +1143,9 @@ def main() -> int:
     page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics)
     write_site("index.html", page)
     save_shown(shown, digest, now_local.date().isoformat())
+    # Lets the morning schedule's backup runs see that today's issue is out.
+    write_site("status.json", json.dumps({"date": now_local.date().isoformat(),
+                                          "built": now_local.isoformat(timespec="minutes")}))
     print(f"Page built: {len(digest['national'])} national, {len(digest['interests_top'])} interests top, "
           f"{len(digest['paid'])} paid, {sum(len(g['items']) for g in digest['groups'])} interests; "
           f"{sum(1 for x in digest['national'] + digest['interests_top'] if x['photo'])} of 6 top stories have photos; "

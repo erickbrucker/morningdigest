@@ -60,7 +60,7 @@ Everything is in **`config.yaml`**. Open it on GitHub and tap the pencil to edit
 
 ## When it runs
 
-Starts at **4:40 am Central all year** (GitHub sometimes runs a few minutes late), so it arrives by about 5. To change it, edit the two `cron` lines in `.github/workflows/digest.yml` and the matching times in the "Pick today's run" step, or ask Claude.
+Starts at about **4:40 am Central all year**, so it arrives by about 5. GitHub sometimes skips scheduled runs, so there are backup tries every half hour until 7:40; each one checks whether today's issue is already out and stops if it is. To change the times, edit the `cron` lines and the 4:30 check in `.github/workflows/digest.yml`, or ask Claude.
 
 ## What it can't do
 

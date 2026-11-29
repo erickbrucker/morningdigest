@@ -2,11 +2,16 @@ name: Morning Digest
 
 on:
   schedule:
-    # GitHub schedules are in UTC, so there are two: one for each side of
-    # daylight saving time. The "pick" job keeps the right one, so the
-    # digest starts at 4:40 am Central all year and arrives by about 5.
-    - cron: "40 10 * * *"   # 4:40 am Central in winter (CST)
-    - cron: "40 9 * * *"    # 4:40 am Central in summer (CDT)
+    # GitHub's schedules are in UTC and sometimes don't fire at all, so there
+    # are several tries each morning. The "pick" job lets the first one at or
+    # after 4:30 am Central go ahead and skips the rest once today's issue is
+    # out. Works across daylight saving time.
+    - cron: "41 9 * * *"
+    - cron: "41 10 * * *"
+    - cron: "11 11 * * *"
+    - cron: "41 11 * * *"
+    - cron: "11 12 * * *"
+    - cron: "41 12 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -31,16 +36,25 @@ jobs:
         id: when
         env:
           EVENT: ${{ github.event_name }}
-          SCHED: ${{ github.event.schedule }}
+          PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
           python3 - <<'EOF'
-          import os
+          import json, os, urllib.request
           from datetime import datetime
           from zoneinfo import ZoneInfo
-          summer = bool(datetime.now(ZoneInfo("America/Chicago")).dst())
-          wanted = "40 9 * * *" if summer else "40 10 * * *"
-          go = os.environ["EVENT"] != "schedule" or os.environ["SCHED"] == wanted
-          print("Running." if go else "Skipping: the other schedule covers today.")
+          now = datetime.now(ZoneInfo("America/Chicago"))
+          go = True
+          if os.environ["EVENT"] == "schedule":
+              if (now.hour, now.minute) < (4, 30):
+                  go, why = False, "too early"
+              else:
+                  try:
+                      with urllib.request.urlopen(os.environ["PAGE_URL"] + "/status.json", timeout=15) as r:
+                          done = json.load(r).get("date") == now.date().isoformat()
+                  except Exception:
+                      done = False
+                  go, why = (False, "today's issue is already out") if done else (True, "")
+          print(f"{now:%Y-%m-%d %H:%M} Central: " + ("running." if go else f"skipping ({why})."))
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"go={'true' if go else 'false'}\n")
           EOF
@@ -73,7 +87,7 @@ jobs:
       - name: Keep the pages that aren't being rebuilt
         run: |
           mkdir -p site
-          for f in index.html check.html shown.json; do
+          for f in index.html check.html shown.json status.json; do
             curl -fsSL "$PAGE_URL/$f" -o "site/$f" || rm -f "site/$f"
           done
 
