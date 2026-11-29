@@ -94,6 +94,14 @@ jobs:
           path: site
       - name: Publish page
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      # GitHub occasionally fails to publish on the first try; wait and retry once.
+      - name: Wait before retrying
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+      - name: Publish page (second try)
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       - name: Send notification
