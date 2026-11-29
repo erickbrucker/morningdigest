@@ -7,57 +7,50 @@
 timezone: America/Chicago
 title: The Morning Read
 
-# How many stories to aim for, and how far back to look.
-max_stories: 20
+# How far back to look for new stories, in hours.
 lookback_hours: 30
 
-# ── Your interests ────────────────────────────────────────────
-# Be as specific as you like. Each line is one interest.
-# "search: true" also searches Google News for that topic across
-# the whole web, not just your sources. That's how niche topics
-# get covered.
-topics:
-  - name: Trump administration
-    search: false
-  - name: Democrats and the Democratic Party
-    search: false
-  - name: Voting reform, redistricting and election law
-    search: true
-  - name: Healthcare policy
-    search: false
-  - name: Rural health care
-    search: true
-  - name: Healthcare in Sweden
-    search: true
-  - name: Housing policy, zoning and housing supply
-    search: true
-  - name: Cuba
-    search: true
-  - name: Graphic novels
-    search: true
-  - name: Literary novels and essays
-    search: false
-  - name: Poetry
-    search: true
-  - name: Rap, rock and folk music
-    search: false
-  - name: Hip clothes, menswear and style
-    search: false
-  - name: Copyediting, usage and editing
-    search: true
-    # Optional: what to search for, if different from the name.
-    query: copyediting OR "copy editor" OR "style guide" OR "usage" grammar
-  - name: Marathon training
-    search: true
+# How many stories go in each roundup at the bottom of the page.
+paid_roundup_size: 10
+interests_roundup_size: 14
 
-# Teams you follow. Every digest gets a scores-and-fixtures table
-# for these, plus a Soccer section with their news. Truly big news
-# (a coach fired, a major signing) can make the top three headlines.
-#   league: the scoreboard league code (eng.1 Premier League,
-#           esp.1 La Liga, ger.1 Bundesliga, usa.1 MLS,
-#           usa.usl.l1 USL League One)
-#   feeds:  team news feeds (optional). Run the feed check to see
-#           which ones work.
+# ── What the page looks like ──────────────────────────────────
+#   Top left:   3 biggest stories in the country today, judged by how
+#               widely they're being reported. Linked to your paid
+#               sources first, then AP, The Guardian or NPR.
+#   Top right:  3 biggest headlines from your interests, from free
+#               sources where possible.
+#   Below:      a roundup from your paid sources, then a roundup of
+#               your interests (with soccer scores).
+
+# ── Your interests ────────────────────────────────────────────
+# Each line is one interest. Every interest is also searched for
+# across the web, which is how the digest finds new free sources.
+# Optional "query:" changes what's searched for.
+interests:
+  - name: Trump administration
+  - name: Democrats and the Democratic Party
+  - name: Voting reform, redistricting and election law
+  - name: Healthcare policy
+  - name: Housing policy
+  - name: Cuba
+  - name: Graphic novels
+  - name: Literary novels and essays
+    query: literary fiction OR "new novel" OR essay collection review
+  - name: Poetry
+  - name: Rap, rock and folk music
+    query: rap OR "rock music" OR "folk music" album
+  - name: Hip clothes, menswear and style
+    query: menswear OR "men's style" OR streetwear
+  - name: Copyediting, usage and editing
+    query: copyediting OR "copy editor" OR "style guide" OR grammar usage
+  - name: Marathon training
+
+# Soccer teams. These get a scores-and-fixtures table and their news
+# in the interests roundup.
+#   league: scoreboard code (eng.1 Premier League, esp.1 La Liga,
+#           ger.1 Bundesliga, usa.1 MLS, usa.usl.l1 USL League One)
+#   feeds:  team news feeds (optional)
 teams:
   - name: DC United
     league: usa.1
@@ -83,27 +76,19 @@ avoid:
 # How you like your news. The AI reads this as guidance.
 taste: >
   I prefer thoughtful analysis, explainers and reported pieces over hot
-  takes. Pieces from my subscriptions get a slight boost when they're
-  on-topic. Keep summaries neutral and short.
+  takes. Keep summaries neutral and short.
 
 # ── Your sources ──────────────────────────────────────────────
-# Add a source by adding a line with its name and feed address.
-# A Substack's feed is its address plus /feed.
-# "subscribed: true" marks the ones you pay for. They're listed at
-# the bottom of every digest, with links.
+#   type: paid  → your subscriptions (preferred for top stories,
+#                 and they get their own roundup)
+#   type: free  → trusted free sources (preferred after paid ones,
+#                 and first choice for your interests)
+#   aliases: other names the outlet appears under in search results
+# Add a source with its name, type and feed address. A Substack's
+# feed is its address plus /feed.
 sources:
-  - name: The Bulwark
-    subscribed: true
-    home: https://www.thebulwark.com
-    feeds:
-      - https://www.thebulwark.com/feed
-  - name: Slow Boring
-    subscribed: true
-    home: https://www.slowboring.com
-    feeds:
-      - https://www.slowboring.com/feed
   - name: The New York Times
-    subscribed: true
+    type: paid
     home: https://www.nytimes.com
     feeds:
       - https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml
@@ -115,14 +100,55 @@ sources:
       - https://rss.nytimes.com/services/xml/rss/nyt/Americas.xml
       - https://rss.nytimes.com/services/xml/rss/nyt/Soccer.xml
       - https://rss.nytimes.com/services/xml/rss/nyt/FashionandStyle.xml
+    aliases: [New York Times, NYT]
   - name: Vox
-    subscribed: true
+    type: paid
     home: https://www.vox.com
     feeds:
       - https://www.vox.com/rss/index.xml
   - name: New York Magazine
-    subscribed: true
+    type: paid
     home: https://nymag.com
     feeds:
       - https://feeds.feedburner.com/nymag/intelligencer
       - https://feeds.feedburner.com/nymag/vulture
+    aliases: [New York Mag, Intelligencer, Vulture, The Cut, Curbed]
+  - name: The Bulwark
+    type: paid
+    home: https://www.thebulwark.com
+    feeds:
+      - https://www.thebulwark.com/feed
+  - name: Slow Boring
+    type: paid
+    home: https://www.slowboring.com
+    feeds:
+      - https://www.slowboring.com/feed
+
+  - name: AP
+    type: free
+    home: https://apnews.com
+    feeds:
+      # AP has no public feed, so this searches Google News for AP stories.
+      - https://news.google.com/rss/search?q=site:apnews.com+when:1d&hl=en-US&gl=US&ceid=US:en
+    aliases: [Associated Press, AP News, The Associated Press]
+  - name: The Guardian
+    type: free
+    home: https://www.theguardian.com/us
+    feeds:
+      - https://www.theguardian.com/us-news/rss
+      - https://www.theguardian.com/world/rss
+      - https://www.theguardian.com/us/commentisfree/rss
+    aliases: [Guardian, the Guardian]
+  - name: NPR
+    type: free
+    home: https://www.npr.org
+    feeds:
+      - https://feeds.npr.org/1001/rss.xml
+      - https://feeds.npr.org/1014/rss.xml
+      - https://feeds.npr.org/1128/rss.xml
+      - https://feeds.npr.org/1032/rss.xml
+      - https://feeds.npr.org/1039/rss.xml
+
+# Where "how widely reported" comes from: Google News's US top
+# stories, which ranks stories by how many outlets are covering them.
+national_feed: https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en

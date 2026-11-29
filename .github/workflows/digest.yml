@@ -3,8 +3,8 @@ name: Morning Digest
 on:
   schedule:
     # GitHub schedules are in UTC, so there are two: one for each side of
-    # daylight saving time. The "Pick today's run" step keeps the right one,
-    # so the digest starts at 4:40 am Central all year and arrives by about 5.
+    # daylight saving time. The "pick" job keeps the right one, so the
+    # digest starts at 4:40 am Central all year and arrives by about 5.
     - cron: "40 10 * * *"   # 4:40 am Central in winter (CST)
     - cron: "40 9 * * *"    # 4:40 am Central in summer (CDT)
   workflow_dispatch:
@@ -22,14 +22,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  run:
+  pick:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    env:
-      GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
-      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    outputs:
+      go: ${{ steps.when.outputs.go }}
     steps:
       - name: Pick today's run
         id: when
@@ -49,22 +45,55 @@ jobs:
               f.write(f"go={'true' if go else 'false'}\n")
           EOF
 
+  run:
+    needs: pick
+    if: needs.pick.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+    steps:
       - uses: actions/checkout@v4
-        if: steps.when.outputs.go == 'true'
       - uses: actions/setup-python@v5
-        if: steps.when.outputs.go == 'true'
         with:
           python-version: "3.12"
           cache: pip
       - name: Install
-        if: steps.when.outputs.go == 'true'
         run: pip install -r requirements.txt
-      - name: Build and publish digest
-        if: steps.when.outputs.go == 'true' && (github.event_name == 'schedule' || inputs.mode == 'digest')
+
+      - name: Keep the pages that aren't being rebuilt
+        run: |
+          mkdir -p site
+          for f in index.html check.html; do
+            curl -fsSL "$PAGE_URL/$f" -o "site/$f" || rm -f "site/$f"
+          done
+
+      - name: Build digest
+        if: github.event_name == 'schedule' || inputs.mode == 'digest'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
         run: python digest.py
+
       - name: Feed check
-        if: steps.when.outputs.go == 'true' && inputs.mode == 'feed-check'
+        if: inputs.mode == 'feed-check'
         run: python digest.py --check
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Publish page
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Send notification
+        run: python digest.py --notify

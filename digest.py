@@ -1,17 +1,26 @@
-"""Morning Digest: read your feeds, let Claude pick what matches your
-interests, publish one tidy page and send a push notification.
+"""Morning Digest: read your news sources, have Claude pick and arrange the
+stories, publish one page to GitHub Pages and send a push notification.
+
+Page layout:
+  Top left:   the 3 biggest stories in the country today (by how widely
+              they're reported), linked to your paid sources first, then
+              your trusted free sources (AP, The Guardian, NPR).
+  Top right:  the 3 biggest headlines from your interests, free sources first.
+  Below:      a roundup from your paid sources, then a roundup of your
+              interests with soccer scores.
 
 Usage:
-  python digest.py            build the digest, publish it, notify you
-  python digest.py --dry-run  build it and save digest.md locally only
-  python digest.py --check    test every feed; publishes a report page
-                              and notifies you (add --dry-run to just print it)
+  python digest.py            build the page into site/ and queue a notification
+  python digest.py --dry-run  build the page into site/ only
+  python digest.py --check    test every feed and the scoreboard; writes
+                              site/check.html
+  python digest.py --notify   send the notification the last run saved
+                              (the workflow does this once the page is live)
 
 Settings live in config.yaml. Secrets come from environment variables:
-  ANTHROPIC_API_KEY  your Claude API key
-  GIST_TOKEN         GitHub token allowed to write gists (where the page lives)
-  NTFY_TOPIC         your private ntfy topic name (for the push notification)
-  optional: NTFY_SERVER (default https://ntfy.sh), CLAUDE_MODEL
+  ANTHROPIC_API_KEY, NTFY_TOPIC
+  optional: ANTHROPIC_WORKSPACE_ID, NTFY_SERVER, CLAUDE_MODEL,
+            PAGE_URL (the address of the published page, for the notification)
 """
 
 from __future__ import annotations
@@ -27,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 from zoneinfo import ZoneInfo
 
 import feedparser
@@ -35,14 +44,13 @@ import requests
 import yaml
 
 HERE = Path(__file__).resolve().parent
+SITE = HERE / "site"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 USER_AGENT = "Mozilla/5.0 (compatible; MorningDigest/1.0; personal feed reader)"
 PER_FEED_CAP = 30
 PER_SEARCH_CAP = 12
-MAX_ITEMS_TO_AI = 450
-GIST_FILE = "morning-digest.md"
-CHECK_FILE = "feed-check.md"
-GIST_DESCRIPTION = "Morning Digest (private, updated daily)"
+NATIONAL_CAP = 25
+MAX_ITEMS_TO_AI = 500
 
 
 # ── Data ───────────────────────────────────────────────────────
@@ -51,8 +59,8 @@ GIST_DESCRIPTION = "Morning Digest (private, updated daily)"
 class Feed:
     url: str
     source: str
-    subscribed: bool = False
-    is_search: bool = False
+    tier: str = "other"        # paid | free | other | national
+    is_search: bool = False    # a Google News search for an interest or team
     topic: str = ""
 
 
@@ -64,8 +72,10 @@ class Item:
     summary: str
     link: str
     published: datetime | None
-    subscribed: bool
-    via_search: bool = False
+    tier: str
+    topic: str = ""
+    national_rank: int = 0     # position in Google News top stories, 1 = biggest
+    coverage: int = 0          # how many outlets Google groups under this story
 
 
 @dataclass
@@ -83,18 +93,30 @@ class FeedResult:
 def load_config() -> dict:
     with open(HERE / "config.yaml", encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
-    for key, default in (("topics", []), ("teams", []), ("avoid", []), ("sources", []),
-                         ("max_stories", 20), ("lookback_hours", 30),
-                         ("timezone", "America/Chicago"), ("title", "The Morning Read"),
-                         ("taste", "")):
+    for key, default in (("interests", []), ("teams", []), ("avoid", []), ("sources", []),
+                         ("lookback_hours", 30), ("timezone", "America/Chicago"),
+                         ("title", "The Morning Read"), ("taste", ""),
+                         ("paid_roundup_size", 10), ("interests_roundup_size", 14),
+                         ("national_feed", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en")):
         cfg.setdefault(key, default)
-    # Teams can be plain names or {name, league, feeds}.
+    cfg["interests"] = [i if isinstance(i, dict) else {"name": str(i)} for i in cfg["interests"]]
     cfg["teams"] = [t if isinstance(t, dict) else {"name": str(t)} for t in cfg["teams"]]
+    for s in cfg["sources"]:
+        s["type"] = s.get("type") or ("paid" if s.get("subscribed") else "free")
     return cfg
 
 
 def team_names(cfg: dict) -> list[str]:
     return [t["name"] for t in cfg["teams"] if t.get("name")]
+
+
+def outlet_index(cfg: dict) -> dict[str, dict]:
+    """Every name an outlet goes by (lowercased) → its source entry."""
+    index = {}
+    for s in cfg["sources"]:
+        for n in [s["name"]] + list(s.get("aliases") or []):
+            index[n.lower().strip()] = s
+    return index
 
 
 def google_news_feed(query: str) -> str:
@@ -106,14 +128,15 @@ def build_feeds(cfg: dict) -> list[Feed]:
     feeds: list[Feed] = []
     for s in cfg["sources"]:
         for url in s.get("feeds", []) or []:
-            feeds.append(Feed(url=url, source=s["name"], subscribed=bool(s.get("subscribed"))))
-    for t in cfg["topics"]:
-        if isinstance(t, dict) and t.get("search"):
-            feeds.append(Feed(url=google_news_feed(t.get("query") or t["name"]), source="Web search",
-                              is_search=True, topic=t["name"]))
+            feeds.append(Feed(url=url, source=s["name"], tier=s["type"]))
+    if cfg.get("national_feed"):
+        feeds.append(Feed(url=cfg["national_feed"], source="Top stories", tier="national"))
+    for i in cfg["interests"]:
+        feeds.append(Feed(url=google_news_feed(i.get("query") or i["name"]), source="Web search",
+                          is_search=True, topic=i["name"]))
     for team in cfg["teams"]:
         for url in team.get("feeds", []) or []:
-            feeds.append(Feed(url=url, source=f"{team['name']} news", topic=team["name"]))
+            feeds.append(Feed(url=url, source=f"{team['name']} news", tier="team", topic=team["name"]))
         feeds.append(Feed(url=google_news_feed(f'"{team["name"]}"'), source="Web search",
                           is_search=True, topic=team["name"]))
     return feeds
@@ -123,6 +146,7 @@ def build_feeds(cfg: dict) -> list[Feed]:
 
 TAG_RE = re.compile(r"<[^>]+>")
 WS_RE = re.compile(r"\s+")
+LI_RE = re.compile(r"<li\b", re.I)
 
 
 def clean(text: str, limit: int) -> str:
@@ -140,6 +164,10 @@ def entry_time(e) -> datetime | None:
             except (TypeError, ValueError):
                 pass
     return None
+
+
+def is_google_news(url: str) -> bool:
+    return urlparse(url).netloc.endswith("news.google.com")
 
 
 def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
@@ -163,15 +191,16 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
     if not entries:
         return FeedResult(feed, False, "no stories in feed (may not be a feed address)")
     feed_title = clean((parsed.get("feed") or {}).get("title", ""), 60)
+    google = is_google_news(feed.url)
 
-    cap = PER_SEARCH_CAP if feed.is_search else PER_FEED_CAP
+    cap = NATIONAL_CAP if feed.tier == "national" else PER_SEARCH_CAP if feed.is_search else PER_FEED_CAP
     items: list[Item] = []
     newest = None
-    for e in entries:
+    for rank, e in enumerate(entries, 1):
         when = entry_time(e)
         if when and (newest is None or when > newest):
             newest = when
-        if when and when < since:
+        if when and when < since and feed.tier != "national":
             continue
         if when is None and len(items) >= 8:
             continue
@@ -179,34 +208,40 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
         link = e.get("link", "")
         if not title or not link.startswith("http"):
             continue
+        raw_summary = e.get("summary", "") or e.get("description", "")
         source = feed.source
-        if feed.topic and not feed.is_search and feed_title:
-            source = feed_title  # team feeds: show the outlet, e.g. "BBC Sport"
-        summary = clean(e.get("summary", "") or e.get("description", ""), 420)
-        if feed.is_search:
+        summary = clean(raw_summary, 420)
+        coverage = 0
+        if google:
             src = e.get("source")
             src_title = src.get("title") if isinstance(src, dict) else None
             if src_title:
-                source = src_title
                 if title.endswith(" - " + src_title):
                     title = title[: -len(" - " + src_title)]
             elif " - " in title:
-                title, source = title.rsplit(" - ", 1)
-            summary = ""  # Google News summaries just repeat the headline
+                title, src_title = title.rsplit(" - ", 1)
+            if feed.is_search or feed.tier == "national":
+                source = src_title or source
+            coverage = len(LI_RE.findall(raw_summary)) if feed.tier == "national" else 0
+            summary = ""  # Google News summaries just repeat headlines
+        elif feed.topic and feed_title:
+            source = feed_title  # team feeds: show the outlet, e.g. "BBC Sport"
         items.append(Item(id="", source=source, title=title, summary=summary, link=link,
-                          published=when, subscribed=feed.subscribed, via_search=feed.is_search))
+                          published=when, tier=feed.tier, topic=feed.topic,
+                          national_rank=rank if feed.tier == "national" else 0,
+                          coverage=coverage))
         if len(items) >= cap:
             break
     return FeedResult(feed, True, "ok", items, len(entries), newest)
 
 
 def fetch_all(feeds: list[Feed], since: datetime) -> list[FeedResult]:
-    regular = [f for f in feeds if not f.is_search]
-    searches = [f for f in feeds if f.is_search]
+    direct = [f for f in feeds if not is_google_news(f.url)]
+    google = [f for f in feeds if is_google_news(f.url)]
     with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda f: fetch_feed(f, since), regular))
-    # Google News limits rapid requests, so web searches go one at a time.
-    for f in searches:
+        results = list(pool.map(lambda f: fetch_feed(f, since), direct))
+    # Google News limits rapid requests, so those go one at a time.
+    for f in google:
         results.append(fetch_feed(f, since))
         time.sleep(1.5)
     return results
@@ -314,24 +349,41 @@ def scoreboard(cfg: dict, tz: ZoneInfo) -> list[dict]:
         return list(pool.map(lambda t: team_scoreboard(t, tz), teams))
 
 
+
+
+# ── Merging ────────────────────────────────────────────────────
+
 def norm_title(t: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", t.lower())[:90]
 
 
+TIER_ORDER = {"paid": 0, "free": 1, "national": 2, "team": 3, "other": 4}
+
+
 def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
-    subscribed_names = {s["name"].lower() for s in cfg["sources"] if s.get("subscribed")}
-    seen_links, seen_titles, out = set(), set(), []
-    # Your own sources first, so a duplicate keeps the subscription version.
-    for r in sorted(results, key=lambda r: r.feed.is_search):
+    index = outlet_index(cfg)
+    # Name each Google result by its outlet, and give known outlets their tier.
+    for r in results:
         for it in r.items:
-            key_t = norm_title(it.title)
-            if it.link in seen_links or key_t in seen_titles:
-                continue
-            seen_links.add(it.link)
-            seen_titles.add(key_t)
-            if it.via_search and it.source.lower() in subscribed_names:
-                it.subscribed = True
-            out.append(it)
+            known = index.get(it.source.lower().strip())
+            if known:
+                it.source = known["name"]
+                it.tier = known["type"]
+            elif it.tier == "national":
+                it.tier = "other"
+    all_items = [it for r in results for it in r.items]
+    # National top stories first, so their rank survives de-duplication; then
+    # paid, free, team feeds and web searches.
+    all_items.sort(key=lambda it: (0 if it.national_rank else 1, TIER_ORDER.get(it.tier, 9),
+                                   it.national_rank or 999))
+    seen_links, seen_titles, out = set(), set(), []
+    for it in all_items:
+        key_t = norm_title(it.title)
+        if it.link in seen_links or key_t in seen_titles:
+            continue
+        seen_links.add(it.link)
+        seen_titles.add(key_t)
+        out.append(it)
     out = out[:MAX_ITEMS_TO_AI]
     for i, it in enumerate(out, 1):
         it.id = f"s{i}"
@@ -340,45 +392,52 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
 
 # ── Choosing stories with Claude ───────────────────────────────
 
-SYSTEM = """You are the editor of a one-reader morning news digest. You get a numbered list of new stories (headline, outlet, feed summary) and the reader's interests. Pick the stories this reader would want and organize them.
+SYSTEM = """You are the editor of a one-reader morning news page. You get a numbered list of new stories and the reader's interests, and you fill four parts of the page.
+
+Each story line is: id | outlet [tier] [markers] | headline | summary (if any)
+Tiers: [paid] = the reader's subscriptions. [free] = trusted free sources (AP, The Guardian, NPR and others the reader chose). [team] = team news feeds. [other] = outlets found by web search.
+Marker [TOP #n, k outlets] = Google News US top stories: n is its rank (1 = biggest) and k is how many outlets it groups under that story. This is the measure of how widely a story is being reported nationally.
+
+Fill these parts, in this order, never using the same story twice:
+
+1. "national": the 3 biggest stories in the country today, measured by how widely they are reported: lean on the [TOP] rank and outlet count, and on how many separate items in the list cover the same event. Each must be a different event. For each, link the best version of THAT event: a [paid] item if one covers it, otherwise a [free] item, otherwise the [TOP] item itself. Add "event": a 2-to-5-word label for the event.
+
+2. "interests_top": the 3 biggest headlines on the reader's interests today, from 3 different interests, about events not already in "national". Prefer [free] sources, then [other] and [team]. Use [paid] only if nothing else covers it. Add "why": the interest it serves.
+
+3. "paid": a roundup of the best stories from [paid] items only, on any topic, most important first, up to {paid_n}. Skip trivial items (crosswords, games, recipes, newsletters about newsletters). Add "why": a few words on the topic.
+
+4. "interests": a roundup grouped by interest, up to {int_n} stories in total, at most 3 per interest, most important groups first. Prefer [free], [other] and [team] sources; new outlets are welcome because the reader uses this to discover good free sources. Use the reader's interest names as group titles, and "Soccer" for team news (up to 2 per team; real news only: results, injuries, transfers, coaching, previews; no betting tips). Use [paid] items here only when nothing else covers something important.
 
 Rules:
-- Only choose from the list. Refer to stories by id. Never invent stories, facts or links.
-- First, group everything worth including into 3 to 6 sections with short plain titles (e.g. "Politics & policy", "Healthcare", "Books & comics", "Soccer", "Music & style").
-- Then pick "top": the 3 biggest, most newsworthy stories of the day for this reader, each from a DIFFERENT section. "Biggest" means real news significance: a major government action, a big development on a niche topic they follow, a coach hired or fired at one of their teams. Not merely the most interesting read. If fewer than 3 sections have genuinely big news, pick fewer.
-- Stories in "top" must not appear again in "sections".
-- The reader always wants soccer news about their teams. Whenever the list has any real news about them (match reports, previews, injuries, transfers, coaching or ownership news), include a section titled exactly "Soccer" with the best 3 to 6 of those stories, at most 2 per team, skipping gambling tips and clickbait.
-- Match interests precisely. A niche interest like "rural health care" needs a story that is actually about it, not general health news.
-- Prefer analysis, explainers and original reporting. Drop near-duplicates: when several outlets cover one event, keep the best one, preferring the reader's subscriptions.
+- Only use ids from the list. Never invent stories, facts or links.
+- Match interests precisely; a story must actually be about the interest.
 - Summaries: one or two short sentences in your own words, based only on the headline and summary given. Don't copy sentences. Neutral tone. If the feed gives little detail, keep it short rather than guessing.
-- "why": a few words naming the interest it serves, e.g. "Rural health care" or "DC United".
-- If an interest has nothing worth including today, list it in "quiet".
+- Prefer reported pieces, analysis and explainers over hot takes and listicles.
+- "quiet": interests with nothing worth including today.
 
-Return ONLY a JSON object, no other text:
-{"top": [{"id": "s1", "section": "Politics & policy", "why": "...", "summary": "..."}],
- "sections": [{"title": "...", "items": [{"id": "...", "why": "...", "summary": "..."}]}],
- "quiet": ["interest", "..."]}"""
+Return ONLY a JSON object:
+{{"national": [{{"id": "s1", "event": "...", "summary": "..."}}],
+ "interests_top": [{{"id": "...", "why": "...", "summary": "..."}}],
+ "paid": [{{"id": "...", "why": "...", "summary": "..."}}],
+ "interests": [{{"title": "...", "items": [{{"id": "...", "summary": "..."}}]}}],
+ "quiet": ["..."]}}"""
 
 
-def describe_interests(cfg: dict) -> str:
-    topics = [t["name"] if isinstance(t, dict) else str(t) for t in cfg["topics"]]
-    lines = ["Interests:"] + [f"- {t}" for t in topics]
-    lines += ["", "Teams (soccer):"] + [f"- {t}" for t in team_names(cfg)]
+def describe_reader(cfg: dict) -> str:
+    lines = ["Interests:"] + [f"- {i['name']}" for i in cfg["interests"]]
+    lines += ["", "Soccer teams:"] + [f"- {t}" for t in team_names(cfg)]
     if cfg["avoid"]:
         lines += ["", "Avoid:"] + [f"- {a}" for a in cfg["avoid"]]
-    subs = [s["name"] for s in cfg["sources"] if s.get("subscribed")]
-    lines += ["", "Subscriptions (prefer when on-topic): " + ", ".join(subs)]
     if cfg["taste"]:
         lines += ["", "Taste: " + cfg["taste"].strip()]
-    lines += ["", f"Aim for about {cfg['max_stories']} stories in total, fewer if the day is thin."]
     return "\n".join(lines)
 
 
 def describe_items(items: list[Item]) -> str:
     rows = []
     for it in items:
-        flag = " [subscription]" if it.subscribed else ""
-        line = f"{it.id} | {it.source}{flag} | {it.title}"
+        marks = f" [TOP #{it.national_rank}, {it.coverage} outlets]" if it.national_rank else ""
+        line = f"{it.id} | {it.source} [{it.tier}]{marks} | {it.title}"
         if it.summary:
             line += f" | {it.summary}"
         rows.append(line)
@@ -398,14 +457,14 @@ def choose(items: list[Item], cfg: dict) -> dict:
 
     # Keys that aren't tied to a workspace need the workspace named on each request.
     workspace = (os.environ.get("ANTHROPIC_WORKSPACE_ID") or "").strip()
-    headers = {"anthropic-workspace-id": workspace} if workspace else None
-    client = anthropic.Anthropic(default_headers=headers)
+    client = anthropic.Anthropic(default_headers={"anthropic-workspace-id": workspace} if workspace else None)
     model = os.environ.get("CLAUDE_MODEL") or cfg.get("model") or DEFAULT_MODEL
-    user = describe_interests(cfg) + "\n\nToday's stories:\n" + describe_items(items)
+    system = SYSTEM.format(paid_n=cfg["paid_roundup_size"], int_n=cfg["interests_roundup_size"])
+    user = describe_reader(cfg) + "\n\nToday's stories:\n" + describe_items(items)
     last_err = None
     for attempt in range(3):
         try:
-            msg = client.messages.create(model=model, max_tokens=6000, system=SYSTEM,
+            msg = client.messages.create(model=model, max_tokens=8000, system=system,
                                          messages=[{"role": "user", "content": user}])
             text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
             return extract_json(text)
@@ -421,138 +480,180 @@ def choose(items: list[Item], cfg: dict) -> dict:
 
 
 def resolve(plan: dict, items: list[Item]) -> dict:
-    """Swap ids for real stories and drop anything the model made up."""
+    """Swap ids for real stories and drop anything made up or repeated."""
     by_id = {it.id: it for it in items}
     used: set[str] = set()
 
-    def pick(entry):
+    def pick(entry, only_tier: str | None = None):
         if not isinstance(entry, dict):
             return None
         it = by_id.get(str(entry.get("id", "")))
-        if not it or it.id in used:
+        if not it or it.id in used or (only_tier and it.tier != only_tier):
             return None
         used.add(it.id)
-        return {"item": it, "why": str(entry.get("why", ""))[:60],
-                "section": str(entry.get("section", ""))[:60],
-                "summary": str(entry.get("summary", "")).strip()[:400]}
+        label = entry.get("why") or entry.get("event") or ""
+        return {"item": it, "label": str(label)[:60], "summary": str(entry.get("summary", "")).strip()[:400]}
 
-    top = [x for x in (pick(e) for e in (plan.get("top") or [])[:3]) if x]
-    sections = []
-    for s in plan.get("sections") or []:
-        picked = [x for x in (pick(e) for e in s.get("items") or []) if x]
+    def many(entries, limit, only_tier=None):
+        out = []
+        for e in entries or []:
+            x = pick(e, only_tier)
+            if x:
+                out.append(x)
+            if len(out) >= limit:
+                break
+        return out
+
+    national = many(plan.get("national"), 3)
+    interests_top = many(plan.get("interests_top"), 3)
+    paid = many(plan.get("paid"), 30, only_tier="paid")
+    groups = []
+    for g in plan.get("interests") or []:
+        if not isinstance(g, dict):
+            continue
+        picked = many(g.get("items"), 6)
         if picked:
-            sections.append({"title": str(s.get("title", "More"))[:60], "items": picked})
-    quiet = [str(q) for q in (plan.get("quiet") or [])][:12]
-    return {"top": top, "sections": sections, "quiet": quiet}
+            groups.append({"title": str(g.get("title", "More"))[:60], "items": picked})
+    quiet = [str(q) for q in (plan.get("quiet") or [])][:15]
+    return {"national": national, "interests_top": interests_top, "paid": paid,
+            "groups": groups, "quiet": quiet}
 
 
-# ── The page (Markdown, shown as a private GitHub gist) ────────
+# ── The page ───────────────────────────────────────────────────
 
-def md_escape(s: str) -> str:
-    return re.sub(r"([\\`*_\[\]<>|])", r"\\\1", str(s or ""))
+CSS = """
+:root{color-scheme:light dark;--bg:#fff;--ink:#15171a;--soft:#5b6068;--hair:#dcdee2;--acc:#1f47c8;--tag:#eef2fd;--new:#8a4b00;--newbg:#fff3e0}
+@media(prefers-color-scheme:dark){:root{--bg:#121417;--ink:#eceef1;--soft:#a2a8b1;--hair:#2c3036;--acc:#8eaaff;--tag:#1c2440;--new:#ffc46b;--newbg:#3a2a12}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:inherit}
+.wrap{max-width:1100px;margin:0 auto;padding:0 max(4vw,16px) 40px}
+header{border-bottom:4px double var(--ink);padding:26px 0 12px;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;justify-content:space-between}
+h1{font:700 clamp(34px,6vw,54px)/1 "Newsreader",Georgia,serif;margin:0;letter-spacing:-.01em}
+.date{color:var(--soft);font-size:14px}.date b{color:var(--ink)}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 36px;padding:8px 0 18px;border-bottom:1px solid var(--ink)}
+.top section+section{border-left:1px solid var(--hair);padding-left:36px}
+h2{font:700 13px/1.2 "Public Sans",system-ui,sans-serif;letter-spacing:.02em;color:var(--soft);margin:18px 0 4px}
+.top h2{color:var(--acc)}
+h3.group{font:700 22px/1.15 "Newsreader",Georgia,serif;margin:22px 0 2px}
+.roundup{padding:6px 0 18px;border-bottom:1px solid var(--ink)}
+.roundup>h2.big{font:700 28px/1.1 "Newsreader",Georgia,serif;color:var(--ink);letter-spacing:0;margin:22px 0 4px}
+.story{padding:14px 0;border-top:1px solid var(--hair)}
+h2+.story,h3+.story,.scores+.story{border-top:0}
+.story h4{font:700 19px/1.25 "Newsreader",Georgia,serif;margin:4px 0 6px;text-wrap:balance}
+.top .story h4{font-size:22px}
+.story h4 a{text-decoration:none}.story h4 a:hover{text-decoration:underline}
+.story p{margin:0 0 6px;font-size:15px}
+.meta{font-size:13px;color:var(--soft);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.meta a{color:var(--acc);font-weight:600;text-decoration:none}
+.label{font-weight:600;color:var(--acc);background:var(--tag);padding:1px 7px;border-radius:3px}
+.new{font-weight:700;color:var(--new);background:var(--newbg);padding:1px 7px;border-radius:3px}
+.scores{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0 6px}
+.scores th,.scores td{text-align:left;padding:8px 6px;border-top:1px solid var(--hair);vertical-align:top}
+.scores th{font-size:12px;color:var(--soft);border-top:0}
+.subs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.subs a{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border:1px solid var(--ink);border-radius:4px;text-decoration:none;font-weight:600;font-size:14px}
+.note{font-size:13px;color:var(--soft);margin:14px 0 0}
+a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media(max-width:760px){.top{grid-template-columns:minmax(0,1fr)}.top section+section{border-left:0;padding-left:0;border-top:1px solid var(--ink);margin-top:10px}}
+@media(max-width:560px){.scores thead{display:none}.scores tr{display:block;padding:8px 0;border-top:1px solid var(--hair)}.scores td{display:block;border:0;padding:1px 0}.scores td:first-child{font-weight:700}}
+"""
 
 
-def md_story(x: dict, heading: str) -> str:
+def esc(s) -> str:
+    return html.escape(str(s or ""), quote=True)
+
+
+def safe_url(u: str) -> str:
+    return esc(u) if str(u).startswith(("http://", "https://")) else "#"
+
+
+def ext_link(url: str, text: str, cls: str = "") -> str:
+    c = f' class="{cls}"' if cls else ""
+    return f'<a href="{safe_url(url)}" target="_blank" rel="noopener noreferrer"{c}>{esc(text)}</a>'
+
+
+def story_html(x: dict) -> str:
     it: Item = x["item"]
-    label = x["why"] or x.get("section") or ""
-    sub = " · your subscription" if it.subscribed else ""
-    lines = [f"{heading} [{md_escape(it.title)}]({it.link})"]
-    if x["summary"]:
-        lines.append(md_escape(x["summary"]))
-    meta = f"*{md_escape(it.source)}{sub}*"
-    if label:
-        meta += f" · {md_escape(label)}"
-    lines.append(meta)
-    return "\n\n".join(lines)
+    badges = []
+    if x["label"]:
+        badges.append(f'<span class="label">{esc(x["label"])}</span>')
+    if it.tier == "other":
+        badges.append('<span class="new" title="Not one of your listed sources">New source</span>')
+    summary = f"<p>{esc(x['summary'])}</p>" if x["summary"] else ""
+    return (f'<article class="story"><h4>{ext_link(it.link, it.title)}</h4>{summary}'
+            f'<div class="meta">{ext_link(it.link, it.source + " →")}{"".join(badges)}</div></article>')
 
 
-def render_markdown(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
-                    scores: list[dict] | None = None) -> str:
-    count = len(d["top"]) + sum(len(s["items"]) for s in d["sections"])
+def scores_html(scores: list[dict]) -> str:
+    rows = "".join(f"<tr><td>{esc(s['name'])}</td><td>{esc(s['last']) or '—'}</td><td>{esc(s['next']) or '—'}</td></tr>"
+                   for s in scores)
+    return (f'<table class="scores"><thead><tr><th>Team</th><th>Last result</th><th>Next match</th></tr></thead>'
+            f"<tbody>{rows}</tbody></table>")
+
+
+def page_shell(title: str, date_line: str, body: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{esc(title)}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,700&family=Public+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>{CSS}</style></head>
+<body><div class="wrap"><header><h1>{esc(title)}</h1><div class="date">{date_line}</div></header>
+{body}</div></body></html>"""
+
+
+def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
+                scores: list[dict]) -> str:
     date = now_local.strftime("%A, %B ") + str(now_local.day) + now_local.strftime(", %Y")
-    out = [f"# {md_escape(cfg['title'])}",
-           f"**{date}** · {count} stories picked from {n_items} new", ""]
-    if d["top"]:
-        out += ["## Top of the morning", ""]
-        out += [md_story(x, "###") + "\n" for x in d["top"]]
-
-    table = []
-    if scores:
-        table = ["| Team | Last result | Next match |", "|---|---|---|"]
-        table += [f"| **{md_escape(s['name'])}** | {md_escape(s['last']) or '—'} | {md_escape(s['next']) or '—'} |"
-                  for s in scores]
-        table.append("")
-    sections = list(d["sections"])
-    if table and not any(s["title"].strip().lower() == "soccer" for s in sections):
-        sections.insert(0, {"title": "Soccer", "items": []})
-    for s in sections:
-        out += ["---", f"## {md_escape(s['title'])}", ""]
-        if table and s["title"].strip().lower() == "soccer":
-            out += table
-            if not s["items"]:
-                out += ["*No big team news today.*", ""]
-        out += [md_story(x, "####") + "\n" for x in s["items"]]
+    count = (len(d["national"]) + len(d["interests_top"]) + len(d["paid"])
+             + sum(len(g["items"]) for g in d["groups"]))
+    parts = ['<div class="top">',
+             '<section><h2>Top stories nationwide</h2>' + "".join(story_html(x) for x in d["national"]) + "</section>",
+             '<section><h2>Top from your interests</h2>' + "".join(story_html(x) for x in d["interests_top"]) + "</section>",
+             "</div>"]
+    if d["paid"]:
+        parts.append('<section class="roundup"><h2 class="big">From your subscriptions</h2>'
+                     + "".join(story_html(x) for x in d["paid"]) + "</section>")
+    groups = list(d["groups"])
+    if scores and not any(g["title"].strip().lower() == "soccer" for g in groups):
+        groups.append({"title": "Soccer", "items": []})
+    inner = []
+    for g in groups:
+        inner.append(f'<h3 class="group">{esc(g["title"])}</h3>')
+        if scores and g["title"].strip().lower() == "soccer":
+            inner.append(scores_html(scores))
+        inner += [story_html(x) for x in g["items"]]
     if d["quiet"]:
-        out += ["---", f"*Quiet today: {md_escape(', '.join(d['quiet']))}.*", ""]
-    subs = [s for s in cfg["sources"] if s.get("subscribed")]
-    if subs:
-        links = " · ".join(f"[{md_escape(s['name'])}]({s.get('home') or (s.get('feeds') or [''])[0]})"
-                           for s in subs)
-        out += ["---", "**Your subscriptions:** " + links, ""]
+        inner.append(f'<p class="note">Quiet today: {esc(", ".join(d["quiet"]))}.</p>')
+    parts.append('<section class="roundup"><h2 class="big">Your interests</h2>' + "".join(inner) + "</section>")
+
+    paid_sources = [s for s in cfg["sources"] if s["type"] == "paid"]
+    links = "".join(ext_link(s.get("home") or (s.get("feeds") or ["#"])[0], s["name"]) for s in paid_sources)
+    foot = f'<section><h2>Your subscriptions</h2><div class="subs">{links}</div>'
     if problems:
-        out += [f"*Feeds that didn't load today: {md_escape('; '.join(problems))}. "
-                "Run the feed check for details.*", ""]
-    out.append("*Picked and summarized by Claude from your feeds. Links open the original pieces.*")
-    return "\n".join(out)
+        foot += f'<p class="note">Feeds that didn\'t load today: {esc("; ".join(problems))}.</p>'
+    foot += ('<p class="note">Picked and summarized by Claude from your feeds. “New source” marks outlets '
+             "that aren't on your list yet.</p></section>")
+    parts.append(foot)
+    date_line = f"<b>{esc(date)}</b> · {count} stories picked from {n_items} new"
+    return page_shell(cfg["title"], date_line, "\n".join(parts))
 
 
-# ── Publishing and notifying ───────────────────────────────────
-
-def gist_headers() -> dict:
-    token = os.environ.get("GIST_TOKEN")
-    if not token:
-        raise SystemExit("GIST_TOKEN is not set, so there's nowhere to publish the page.")
-    return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28"}
+def write_site(name: str, content: str) -> Path:
+    SITE.mkdir(exist_ok=True)
+    path = SITE / name
+    path.write_text(content, encoding="utf-8")
+    return path
 
 
-def find_gist(headers: dict) -> dict | None:
-    page = 1
-    while page <= 10:
-        r = requests.get("https://api.github.com/gists", headers=headers,
-                         params={"per_page": 100, "page": page}, timeout=20)
-        r.raise_for_status()
-        gists = r.json()
-        for g in gists:
-            if g.get("description") == GIST_DESCRIPTION or GIST_FILE in (g.get("files") or {}):
-                return g
-        if len(gists) < 100:
-            return None
-        page += 1
-    return None
+# ── Notifying ──────────────────────────────────────────────────
 
-
-def publish(filename: str, content: str) -> str:
-    """Write the page to your private (secret) gist and return its link."""
-    headers = gist_headers()
-    gist = find_gist(headers)
-    files = {filename: {"content": content}}
-    if gist:
-        r = requests.patch(f"https://api.github.com/gists/{gist['id']}", headers=headers,
-                           json={"files": files}, timeout=30)
-    else:
-        if filename != GIST_FILE:  # the gist's first file names it in lists
-            files[GIST_FILE] = {"content": "Your first digest will appear here."}
-        r = requests.post("https://api.github.com/gists", headers=headers, timeout=30,
-                          json={"description": GIST_DESCRIPTION, "public": False, "files": files})
-    if r.status_code in (401, 403, 404):
-        raise SystemExit(
-            f"GitHub refused to save the page (HTTP {r.status_code}). Check that GIST_TOKEN is "
-            "current and has the Gists permission set to 'Read and write'.")
-    r.raise_for_status()
-    url = r.json()["html_url"]
-    anchor = re.sub(r"[^a-z0-9]+", "-", filename.lower()).strip("-")
-    return f"{url}#file-{anchor}"
+def page_url(name: str = "") -> str:
+    base = (os.environ.get("PAGE_URL") or "").rstrip("/")
+    return f"{base}/{name}" if base else ""
 
 
 def notify(title: str, message: str, click: str) -> None:
@@ -561,16 +662,29 @@ def notify(title: str, message: str, click: str) -> None:
         print("NTFY_TOPIC not set; skipping the push notification.")
         return
     server = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
-    r = requests.post(f"{server}/{topic}", data=message.encode("utf-8"), timeout=20,
-                      headers={"Title": title.encode("utf-8"), "Click": click,
-                               "Tags": "newspaper", "Priority": "default"})
+    headers = {"Title": title.encode("utf-8"), "Tags": "newspaper"}
+    if click:
+        headers["Click"] = click
+    r = requests.post(f"{server}/{topic}", data=message.encode("utf-8"), timeout=20, headers=headers)
     r.raise_for_status()
 
 
-def notification_text(d: dict) -> str:
-    if not d["top"]:
-        return "Your digest is ready."
-    return "\n".join(f"• {x['item'].title}" for x in d["top"])[:900]
+PENDING = HERE / "notification.json"
+
+
+def queue_notification(title: str, message: str, page: str) -> None:
+    """Saved now, sent by `--notify` once the page is live."""
+    PENDING.write_text(json.dumps({"title": title, "message": message, "page": page}), encoding="utf-8")
+
+
+def send_pending() -> int:
+    if not PENDING.exists():
+        print("No notification waiting.")
+        return 0
+    n = json.loads(PENDING.read_text(encoding="utf-8"))
+    notify(n["title"], n["message"], page_url(n["page"]))
+    print("Notification sent.")
+    return 0
 
 
 # ── Feed check ─────────────────────────────────────────────────
@@ -580,25 +694,24 @@ def run_check(cfg: dict, dry_run: bool) -> int:
     feeds = [f for f in build_feeds(cfg) if not f.is_search]
     results = fetch_all(feeds, since)
     broken = sum(not r.ok for r in results)
-    rows = ["| | Source | New today | Newest story | Feed |", "|---|---|---|---|---|"]
+    rows = []
     for r in results:
         newest = r.newest.strftime("%b %d, %H:%M UTC") if r.newest else "—"
-        state = "✅ OK" if r.ok else f"❌ {md_escape(r.status)}"
-        rows.append(f"| {state} | {md_escape(r.feed.source)} | {len(r.items)} | {newest} | {r.feed.url} |")
-    report = "\n".join([f"# Feed check", "",
-                        f"**{len(results) - broken} of {len(results)} feeds working.** "
-                        "Delete or fix the broken ones in config.yaml.", ""] + rows)
+        state = "OK" if r.ok else r.status
+        print(f"{'OK ' if r.ok else 'BAD'} {r.feed.source:22} {len(r.items):3} new  {newest:18} {r.feed.url}")
+        rows.append(f"<tr><td>{'✅' if r.ok else '❌'} {esc(state)}</td><td>{esc(r.feed.source)}</td>"
+                    f"<td>{len(r.items)}</td><td>{esc(newest)}</td><td style='word-break:break-all'>{esc(r.feed.url)}</td></tr>")
     scores = scoreboard(cfg, ZoneInfo(cfg["timezone"]))
-    if scores:
-        report += "\n\n## Scoreboard\n\n| Team | Last result | Next match |\n|---|---|---|\n" + "\n".join(
-            f"| {md_escape(s['name'])} | {md_escape(s['last']) or '—'} | {md_escape(s['next']) or '—'} |"
-            for s in scores)
-    print(report)
-    if dry_run:
-        return 0
-    link = publish(CHECK_FILE, report)
-    notify("Feed check", f"{len(results) - broken} of {len(results)} feeds working. Tap for details.", link)
-    print("Published:", link)
+    for s in scores:
+        print(f"SCORE {s['name']}: {s['last']} | {s['next']}")
+    summary = f"{len(results) - broken} of {len(results)} feeds working."
+    print(summary)
+    body = (f"<p><b>{esc(summary)}</b> Delete or fix the broken ones in config.yaml.</p>"
+            '<table class="scores"><thead><tr><th>Status</th><th>Source</th><th>New</th><th>Newest</th><th>Feed</th></tr></thead>'
+            f"<tbody>{''.join(rows)}</tbody></table><h2>Scoreboard</h2>{scores_html(scores)}")
+    write_site("check.html", page_shell("Feed check", "", body))
+    if not dry_run:
+        queue_notification("Feed check", summary + " Tap for details.", "check.html")
     return 0
 
 
@@ -608,7 +721,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--notify", action="store_true", help="send the notification saved by the last run")
     args = ap.parse_args()
+    if args.notify:
+        return send_pending()
 
     cfg = load_config()
     if args.check:
@@ -623,22 +739,23 @@ def main() -> int:
             label = f"search: {r.feed.topic}" if r.feed.is_search else r.feed.source
             print(f"Feed failed ({label}): {r.status} — {r.feed.url}")
     items = merge(results, cfg)
-    print(f"Fetched {len(items)} new stories from {sum(r.ok for r in results)} feeds.")
+    tiers = {t: sum(it.tier == t for it in items) for t in ("paid", "free", "team", "other")}
+    print(f"Fetched {len(items)} new stories from {sum(r.ok for r in results)} feeds: {tiers}, "
+          f"{sum(1 for it in items if it.national_rank)} national top stories.")
     if not items:
         print("Nothing new today.")
         return 0
 
     digest = resolve(choose(items, cfg), items)
     scores = scoreboard(cfg, now_local.tzinfo)
-    page = render_markdown(digest, cfg, now_local, len(items), problems, scores)
-    (HERE / "digest.md").write_text(page, encoding="utf-8")
+    page = render_page(digest, cfg, now_local, len(items), problems, scores)
+    write_site("index.html", page)
+    print(f"Page built: {len(digest['national'])} national, {len(digest['interests_top'])} interests top, "
+          f"{len(digest['paid'])} paid, {sum(len(g['items']) for g in digest['groups'])} interests.")
     if args.dry_run:
-        print("Dry run: saved digest.md, nothing published.")
         return 0
-
-    link = publish(GIST_FILE, page)
-    notify(cfg["title"], notification_text(digest), link)
-    print("Published:", link)
+    message = "\n".join(f"• {x['item'].title}" for x in digest["national"])[:900] or "Your digest is ready."
+    queue_notification(cfg["title"], message, "")
     return 0
 
 

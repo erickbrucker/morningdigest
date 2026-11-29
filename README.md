@@ -1,6 +1,12 @@
 # Morning Digest
 
-Every morning this reads your news sources, has Claude pick the stories that match your interests (as niche as you like), and publishes one private page. You get a push notification with the three biggest headlines, and tapping it opens the page. Links open in your browser, where you're already signed in to your subscriptions.
+Every morning this reads your news sources, has Claude pick and arrange the stories, and publishes one page at **https://erickbrucker.github.io/morningdigest/**. You get a push notification with the top headlines; tapping it opens the page. Links open in a new tab, in your browser, where you're already signed in to your subscriptions.
+
+**The page:**
+- **Top left:** the 3 biggest stories in the country today, judged by how widely they're being reported. Linked to your paid sources first, then AP, The Guardian or NPR.
+- **Top right:** the 3 biggest headlines from your interests, from free sources where possible.
+- **From your subscriptions:** a roundup of the best from your paid sources.
+- **Your interests:** a roundup by interest, with soccer scores and fixtures. Outlets that aren't on your list yet are marked "New source", so you can spot good free ones to add.
 
 It runs on GitHub for free. The only cost is the Claude API, usually a few dollars a month.
 
@@ -12,12 +18,10 @@ It runs on GitHub for free. The only cost is the Claude API, usually a few dolla
 3. Open **API keys** and choose **Create key**. Name it "Morning Digest".
 4. Copy the key right away (it starts with `sk-ant-`). It's only shown once. If you lose it, delete it and make a new one.
 
-### 2. Make a GitHub token for the page
-The digest lives in a *secret gist*: a private page on GitHub that only people with the link can see.
-1. On github.com, tap your profile picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
-2. Name it "Morning Digest" and set the expiration to the longest option (or no expiration).
-3. Under **Permissions → Account permissions**, set **Gists** to **Read and write**. Leave everything else alone.
-4. Generate it and copy it.
+### 2. Turn on GitHub Pages
+In this repo: **Settings → Pages**. Under **Build and deployment → Source**, choose **GitHub Actions**. That's it. The page appears after the first run.
+
+Note: because this repo is public, the page is public too. It isn't listed anywhere and asks search engines not to index it, but anyone with the address can open it.
 
 ### 3. Set up push notifications (ntfy)
 1. Install **ntfy** from the Google Play Store. On Windows, open **ntfy.sh/app** in Chrome and allow notifications.
@@ -25,12 +29,11 @@ The digest lives in a *secret gist*: a private page on GitHub that only people w
 3. In the app, tap **+** and subscribe to that topic name. Do the same on Windows if you want notifications there too.
 
 ### 4. Add your secrets to this repo
-In this repo on GitHub: **Settings → Secrets and variables → Actions → New repository secret**. Add three:
+In this repo on GitHub: **Settings → Secrets and variables → Actions → New repository secret**. Add two:
 
 | Name | Value |
 |---|---|
 | `ANTHROPIC_API_KEY` | your Claude API key |
-| `GIST_TOKEN` | your GitHub token |
 | `NTFY_TOPIC` | your ntfy topic name |
 
 ### 5. Check your feeds
@@ -39,21 +42,15 @@ In this repo on GitHub: **Settings → Secrets and variables → Actions → New
 ### 6. Get your first digest
 **Actions → Morning Digest → Run workflow**, choose **digest**. The notification arrives in a minute or two. After that it runs by itself every morning.
 
-**Tip:** bookmark the page, or add it to your home screen. It's the same address every day.
+**Tip:** bookmark **erickbrucker.github.io/morningdigest** or add it to your home screen. It's the same address every day.
 
 ## Changing things
 
-Everything is in **`config.yaml`**. Open it on GitHub and tap the pencil to edit.
+Everything is in **`config.yaml`**. Open it on GitHub and tap the pencil to edit, or ask Claude.
 
-- **Add an interest:** add a line under `topics`. Set `search: true` to also search the whole web for it, which is best for niche topics like "Rural health care".
-- **Add a source:** add an entry under `sources` with its feed address. For a Substack, the feed is its address plus `/feed`.
-- **Teams, things to avoid, your general taste,** and how many stories you get are all in the same file.
-
-## What you get
-
-- **Top of the morning:** the three biggest stories of the day for you, each from a different section.
-- **Sections:** everything else worth reading, grouped by topic.
-- **Your subscriptions:** links to all of them at the bottom.
+- **Add an interest:** add a line under `interests`.
+- **Add a source:** add an entry under `sources` with its name, `type` (`paid` or `free`) and feed address. For a Substack, the feed is its address plus `/feed`.
+- **Teams, things to avoid, your general taste** and the roundup sizes are in the same file.
 
 ## When it runs
 
