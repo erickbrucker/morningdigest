@@ -5,7 +5,7 @@
 
 # Your time zone, for the date on the page.
 timezone: America/Chicago
-title: The Morning Read
+title: The Lenny Times-Dispatch
 
 # How far back to look for new stories, in hours.
 lookback_hours: 30
@@ -45,6 +45,8 @@ interests:
   - name: Copyediting, usage and editing
     query: copyediting OR "copy editor" OR "style guide" OR grammar usage
   - name: Marathon training
+  - name: Richmond, Virginia
+    query: Richmond Virginia OR "Richmond, Va." OR RVA
 
 # Soccer teams. These get a scores-and-fixtures table and their news
 # in the interests roundup.

@@ -30,6 +30,7 @@ import html
 import json
 import os
 import re
+import shutil
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -710,7 +711,10 @@ CSS = """
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:inherit}
 .wrap{max-width:1100px;margin:0 auto;padding:0 max(4vw,16px) 40px}
-header{border-bottom:4px double var(--ink);padding:26px 0 12px;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;justify-content:space-between}
+header{border-bottom:4px double var(--ink);padding:22px 0 12px;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:flex-end;justify-content:space-between}
+.mast{display:flex;align-items:flex-end;gap:14px}
+.mascot{width:clamp(84px,13vw,132px);height:auto;display:block;margin-bottom:-4px}
+@media(prefers-color-scheme:dark){.mascot{filter:brightness(1.25)}}
 h1{font:700 clamp(34px,6vw,54px)/1 "Newsreader",Georgia,serif;margin:0;letter-spacing:-.01em}
 .date{color:var(--soft);font-size:14px}.date b{color:var(--ink)}
 .top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 36px;padding:8px 0 18px;border-bottom:1px solid var(--ink)}
@@ -794,7 +798,7 @@ def page_shell(title: str, date_line: str, body: str) -> str:
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,700&family=Public+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <style>{CSS}</style></head>
-<body><div class="wrap"><header><h1>{esc(title)}</h1><div class="date">{date_line}</div></header>
+<body><div class="wrap"><header><div class="mast">{mascot_html()}<h1>{esc(title)}</h1></div><div class="date">{date_line}</div></header>
 {body}</div></body></html>"""
 
 
@@ -840,8 +844,20 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
     return page_shell(cfg["title"], date_line, "\n".join(parts))
 
 
+def mascot_html() -> str:
+    """Lenny, if assets/lenny.png is in the repo."""
+    if (HERE / "assets" / "lenny.png").exists():
+        return '<img class="mascot" src="lenny.png" alt="Lenny the lemur" width="132">'
+    return ""
+
+
 def write_site(name: str, content: str) -> Path:
     SITE.mkdir(exist_ok=True)
+    assets = HERE / "assets"
+    if assets.is_dir():
+        for f in assets.iterdir():
+            if f.is_file():
+                shutil.copyfile(f, SITE / f.name)
     path = SITE / name
     path.write_text(content, encoding="utf-8")
     return path
