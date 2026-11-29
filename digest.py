@@ -568,6 +568,9 @@ def fetch_comics(cfg: dict) -> list[dict]:
     for c in cfg.get("comics") or []:
         entry = {"name": c["name"], "home": c.get("home", ""), "title": "", "link": "", "image": "",
                  "caption": "", "new": False, "ok": False}
+        if c.get("guardian"):
+            out.append(fetch_guardian_comic(c, entry, fresh_after))
+            continue
         try:
             r = requests.get(c["feed"], timeout=20, headers={"User-Agent": USER_AGENT})
             r.raise_for_status()
@@ -592,6 +595,46 @@ def fetch_comics(cfg: dict) -> list[dict]:
     return out
 
 
+def fetch_guardian_comic(c: dict, entry: dict, fresh_after: datetime) -> dict:
+    """A cartoonist's latest piece from The Guardian's API. Tries the contributor
+    tag first, then a search filtered by byline. Shows the API's preview image."""
+    key = os.environ.get("GUARDIAN_API_KEY", "")
+    if not key:
+        print(f"Comic skipped ({c['name']}): needs GUARDIAN_API_KEY")
+        return entry
+    g = c["guardian"]
+    tries = [{"tag": t} for t in (g.get("tags") or [])]
+    if g.get("byline"):
+        tries.append({"q": f'"{g["byline"]}"', "section": g.get("section", "")})
+    for params in tries:
+        params = {k: v for k, v in params.items() if v}
+        params.update({"api-key": key, "order-by": "newest", "page-size": 20,
+                       "show-fields": "thumbnail,byline"})
+        try:
+            r = requests.get(f"{GUARDIAN_API}/search", params=params, timeout=20,
+                             headers={"User-Agent": USER_AGENT})
+            r.raise_for_status()
+            results = (r.json().get("response") or {}).get("results") or []
+        except (requests.RequestException, ValueError) as ex:
+            print(f"Comic lookup failed ({c['name']}, {params.get('tag') or params.get('q')}): {ex}")
+            continue
+        byline = str(g.get("byline", "")).lower()
+        for res in results:
+            fields = res.get("fields") or {}
+            if byline and byline not in str(fields.get("byline", "")).lower():
+                continue
+            try:
+                when = datetime.fromisoformat(res["webPublicationDate"].replace("Z", "+00:00"))
+            except (KeyError, ValueError):
+                when = None
+            entry.update(ok=True, title=clean(res.get("webTitle", ""), 160), link=res.get("webUrl", ""),
+                         new=bool(when and when >= fresh_after), preview=bool(c.get("preview")),
+                         image=https_only(fields.get("thumbnail", "")) if c.get("preview") else "")
+            return entry
+    print(f"Comic not found ({c['name']})")
+    return entry
+
+
 def comics_html(comics: list[dict], cfg: dict) -> str:
     if not comics and not cfg.get("funny_pages_links"):
         return ""
@@ -604,7 +647,8 @@ def comics_html(comics: list[dict], cfg: dict) -> str:
         new = '<span class="new">New</span>' if c["new"] else ""
         img = ""
         if c["image"]:
-            img = (f'<a class="strip" href="{safe_url(c["link"])}" target="_blank" rel="noopener noreferrer">'
+            cls = "strip preview" if c.get("preview") else "strip"
+            img = (f'<a class="{cls}" href="{safe_url(c["link"])}" target="_blank" rel="noopener noreferrer">'
                    f'<img src="{safe_url(c["image"])}" alt="{esc(c["title"])}" loading="lazy" referrerpolicy="no-referrer"></a>')
         cap = f'<p class="caption">{esc(c["caption"])}</p>' if c["caption"] else ""
         cards.append(f'<div class="comic"><h3 class="group">{esc(c["name"])}</h3>'
@@ -850,6 +894,7 @@ h2+.story,h3+.story,.scores+.story{border-top:0}
 .comic h4 .new{font:700 12px "Public Sans",system-ui,sans-serif;vertical-align:middle}
 .strip{display:block;background:#fff;padding:8px;border-radius:3px;max-width:740px}
 .strip img{max-width:100%;height:auto;display:block;margin:0 auto}
+.strip.preview{max-width:360px;padding:0;background:none}
 .caption{font-size:14px;color:var(--soft);font-style:italic;max-width:740px;margin:8px 0 0}
 .story h4 a{text-decoration:none}.story h4 a:hover{text-decoration:underline}
 .story p{margin:0 0 6px;font-size:15px}

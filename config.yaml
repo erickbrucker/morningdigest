@@ -96,6 +96,16 @@ comics:
     home: https://joshreads.com
     feed: https://joshreads.com/feed/
 
+  - name: Tom Gauld
+    home: https://www.theguardian.com/profile/tomgauld
+    # From The Guardian's API: his latest cartoon, with the API's preview
+    # image linking to the full cartoon on the Guardian.
+    guardian:
+      tags: [profile/tomgauld, books/series/tom-gauld-s-cartoon]
+      byline: Tom Gauld
+      section: books
+    preview: true
+
 # Links to today's newspaper strips (those sites don't offer feeds).
 funny_pages_links:
   - name: GoComics
