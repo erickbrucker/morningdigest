@@ -186,7 +186,8 @@ def fetch_guardian(feed: Feed, since: datetime) -> FeedResult:
     except requests.RequestException as ex:
         return FeedResult(feed, False, f"couldn't connect ({type(ex).__name__})")
     if r.status_code != 200:
-        return FeedResult(feed, False, f"HTTP {r.status_code}")
+        hint = " (check GUARDIAN_API_KEY)" if r.status_code in (401, 403) else ""
+        return FeedResult(feed, False, f"HTTP {r.status_code}{hint}")
     results = (r.json().get("response") or {}).get("results") or []
     items, newest = [], None
     for res in results:
@@ -762,7 +763,8 @@ def run_check(cfg: dict, dry_run: bool) -> int:
     for r in results:
         newest = r.newest.strftime("%b %d, %H:%M UTC") if r.newest else "—"
         state = "OK" if r.ok else r.status
-        print(f"{'OK ' if r.ok else 'BAD'} {r.feed.source:22} {len(r.items):3} new  {newest:18} {r.feed.url}")
+        print(f"{'OK ' if r.ok else 'BAD'} {r.feed.source:22} {len(r.items):3} new  {newest:18} {r.feed.url}"
+              + ("" if r.ok else f"  ({r.status})"))
         rows.append(f"<tr><td>{'✅' if r.ok else '❌'} {esc(state)}</td><td>{esc(r.feed.source)}</td>"
                     f"<td>{len(r.items)}</td><td>{esc(newest)}</td><td style='word-break:break-all'>{esc(r.feed.url)}</td></tr>")
     scores = scoreboard(cfg, ZoneInfo(cfg["timezone"]))
