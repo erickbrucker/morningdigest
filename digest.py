@@ -817,12 +817,15 @@ CSS = """
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:inherit}
 .wrap{max-width:1100px;margin:0 auto;padding:0 max(4vw,16px) 40px}
-header{border-bottom:4px double var(--ink);padding:22px 0 12px;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:flex-end;justify-content:space-between}
+header{padding:18px 0 8px;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:flex-start;justify-content:space-between}
 .mast{display:flex;align-items:flex-end;gap:14px}
 .mascot{width:clamp(84px,13vw,132px);height:auto;display:block;margin-bottom:-4px}
 @media(prefers-color-scheme:dark){.mascot{filter:brightness(1.25)}}
 h1{font:700 clamp(34px,6vw,54px)/1 "Newsreader",Georgia,serif;margin:0;letter-spacing:-.01em}
-.date{color:var(--soft);font-size:14px}.date b{color:var(--ink)}
+.mast{padding-top:6px}
+.issue{font:700 16px/1.2 "Newsreader",Georgia,serif;font-variant:small-caps;letter-spacing:.05em;color:var(--ink);text-align:right;padding:8px 0 0;border-top:1px solid var(--ink)}
+.date{color:var(--soft);font-size:14px;border-top:1px solid var(--ink);border-bottom:4px double var(--ink);padding:7px 0 9px}.date b{color:var(--ink)}
+@media(max-width:600px){header{flex-direction:column-reverse;gap:8px}.issue{border-top:0;padding:0;text-align:left}}
 .top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 36px;padding:8px 0 18px;border-bottom:1px solid var(--ink)}
 .top section+section{border-left:1px solid var(--hair);padding-left:36px}
 h2{font:700 13px/1.2 "Public Sans",system-ui,sans-serif;letter-spacing:.02em;color:var(--soft);margin:18px 0 4px}
@@ -907,7 +910,7 @@ def scores_html(scores: list[dict]) -> str:
             f"<tbody>{rows}</tbody></table>")
 
 
-def page_shell(title: str, date_line: str, body: str) -> str:
+def page_shell(title: str, date_line: str, body: str, issue: str = "") -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -916,8 +919,33 @@ def page_shell(title: str, date_line: str, body: str) -> str:
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,700&family=Public+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <style>{CSS}</style></head>
-<body><div class="wrap"><header><div class="mast">{mascot_html()}<h1>{esc(title)}</h1></div><div class="date">{date_line}</div></header>
+<body><div class="wrap"><header><div class="mast">{mascot_html()}<h1>{esc(title)}</h1></div>{f'<div class="issue">{esc(issue)}</div>' if issue else ""}</header>
+<div class="date">{date_line}</div>
 {body}</div></body></html>"""
+
+
+def roman(n: int) -> str:
+    out = ""
+    for value, numeral in ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+                           (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        while n >= value:
+            out += numeral
+            n -= value
+    return out
+
+
+def issue_label(cfg: dict, now_local: datetime) -> str:
+    """Old-paper style: "Vol. I, No. 1". One issue a day; a new volume each year."""
+    first = cfg.get("first_issue")
+    if not first:
+        return ""
+    first = datetime.fromisoformat(str(first)).date()
+    today = now_local.date()
+    number = (today - first).days + 1
+    if number < 1:
+        return "Preview edition"
+    volume = today.year - first.year + (1 if (today.month, today.day) >= (first.month, first.day) else 0)
+    return f"Vol. {roman(max(volume, 1))}, No. {number}"
 
 
 def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
@@ -975,7 +1003,7 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
              "that aren't on your list yet.</p></section>")
     parts.append(foot)
     date_line = f"<b>{esc(date)}</b> · {count} stories picked from {n_items} new"
-    return page_shell(cfg["title"], date_line, "\n".join(parts))
+    return page_shell(cfg["title"], date_line, "\n".join(parts), issue_label(cfg, now_local))
 
 
 def mascot_html() -> str:
