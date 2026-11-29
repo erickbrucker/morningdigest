@@ -28,13 +28,19 @@ Note: because this repo is public, the page is public too. It isn't listed anywh
 2. Make up a long, hard-to-guess topic name, like `morning-read-7f3k9q2x`. Anyone who knows it could see your headlines, so don't use something obvious.
 3. In the app, tap **+** and subscribe to that topic name. Do the same on Windows if you want notifications there too.
 
+### 3b. Get a free Guardian key
+The Guardian's feeds block automated readers, so the digest uses its free API instead.
+1. Go to **open-platform.theguardian.com/access** and register for a free **developer key**.
+2. The key arrives by email. Add it as a secret named `GUARDIAN_API_KEY` (next step).
+
 ### 4. Add your secrets to this repo
-In this repo on GitHub: **Settings → Secrets and variables → Actions → New repository secret**. Add two:
+In this repo on GitHub: **Settings → Secrets and variables → Actions → New repository secret**. Add three:
 
 | Name | Value |
 |---|---|
 | `ANTHROPIC_API_KEY` | your Claude API key |
 | `NTFY_TOPIC` | your ntfy topic name |
+| `GUARDIAN_API_KEY` | your free Guardian key |
 
 ### 5. Check your feeds
 **Actions → Morning Digest → Run workflow**, choose **feed-check**, and run it. You'll get a notification saying how many feeds work. Tap it to see which ones are broken, then delete or fix those in `config.yaml`.

@@ -178,7 +178,7 @@ def is_google_news(url: str) -> bool:
 
 def fetch_guardian(feed: Feed, since: datetime) -> FeedResult:
     """The Guardian's free Content API (its RSS feeds refuse automated readers)."""
-    key = os.environ.get("GUARDIAN_API_KEY") or "test"
+    key = os.environ.get("GUARDIAN_API_KEY", "")
     url = (f"{feed.url}{'&' if '?' in feed.url else '?'}api-key={key}&page-size=30"
            f"&from-date={since.date().isoformat()}&show-fields=trailText")
     try:
@@ -288,8 +288,11 @@ def fetch_all(feeds: list[Feed], since: datetime) -> list[FeedResult]:
     google = [f for f in feeds if is_google_news(f.url)]
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda f: fetch_feed(f, since), direct))
-    # The Guardian's free key allows about one request a second.
+    # The Guardian needs a free API key, which allows about one request a second.
     for f in (f for f in feeds if is_guardian(f)):
+        if not os.environ.get("GUARDIAN_API_KEY"):
+            results.append(FeedResult(f, False, "needs a free GUARDIAN_API_KEY (see README)"))
+            continue
         results.append(fetch_feed(f, since))
         time.sleep(1.1)
     # Google News limits rapid requests, so those go one at a time, and if it
