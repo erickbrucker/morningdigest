@@ -180,6 +180,7 @@ sources:
     aliases: [The PRP]
   - name: Literary Hub
     type: free
+    lookback_days: 4          # reviews and book lists come out a few times a week
     home: https://lithub.com
     feeds:
       - https://lithub.com/feed/
