@@ -29,6 +29,7 @@ import argparse
 import html
 import json
 import os
+import random
 import re
 import shutil
 import sys
@@ -579,6 +580,13 @@ def fetch_comics(cfg: dict) -> list[dict]:
             print(f"Comic failed ({c['name']}): {ex}")
             out.append(entry)
             continue
+        if entries and c.get("random_days"):
+            # A random pick from the last N days, the same one all day long.
+            cutoff = datetime.now(timezone.utc) - timedelta(days=float(c["random_days"]))
+            recent = [x for x in entries if (entry_time(x) or cutoff) >= cutoff
+                      and not is_video_or_audio(x, x.get("title", ""), x.get("link", ""))]
+            seed = f"{c['name']}-{datetime.now(ZoneInfo(cfg['timezone'])).date().isoformat()}"
+            entries = [random.Random(seed).choice(recent)] if recent else entries[:1]
         if entries:
             e = entries[0]
             when = entry_time(e)
