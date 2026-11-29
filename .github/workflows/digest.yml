@@ -73,7 +73,7 @@ jobs:
       - name: Keep the pages that aren't being rebuilt
         run: |
           mkdir -p site
-          for f in index.html check.html; do
+          for f in index.html check.html shown.json; do
             curl -fsSL "$PAGE_URL/$f" -o "site/$f" || rm -f "site/$f"
           done
 

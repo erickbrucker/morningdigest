@@ -86,6 +86,7 @@ taste: >
 #   type: coverage → big outlets used to measure how widely a story
 #                 is reported
 #   aliases: other names the outlet appears under in search results
+#   lookback_days: look further back than usual for this source
 # Add a source with its name, type and feed address. A Substack's
 # feed is its address plus /feed.
 sources:
@@ -105,6 +106,7 @@ sources:
     aliases: [New York Times, NYT]
   - name: Vox
     type: paid
+    lookback_days: 7          # publishes less often, so look back a week
     home: https://www.vox.com
     feeds:
       - https://www.vox.com/rss/index.xml
@@ -122,6 +124,7 @@ sources:
       - https://www.thebulwark.com/feed
   - name: Slow Boring
     type: paid
+    lookback_days: 7          # publishes less often, so look back a week
     home: https://www.slowboring.com
     feeds:
       - https://www.slowboring.com/feed

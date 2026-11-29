@@ -63,6 +63,7 @@ class Feed:
     tier: str = "other"        # paid | free | coverage | team | other | national
     is_search: bool = False    # a Google News search for an interest or team
     topic: str = ""
+    lookback_hours: float = 0  # this source's own lookback, if longer than the default
 
 
 @dataclass
@@ -77,6 +78,8 @@ class Item:
     topic: str = ""
     national_rank: int = 0     # position in Google News top stories, 1 = biggest
     coverage: int = 0          # how many outlets Google groups under this story
+    image: str = ""            # photo from the feed, if any
+    shown_before: bool = False # appeared on a page in the last few days
 
 
 @dataclass
@@ -130,7 +133,8 @@ def build_feeds(cfg: dict) -> list[Feed]:
     feeds: list[Feed] = []
     for s in cfg["sources"]:
         for url in s.get("feeds", []) or []:
-            feeds.append(Feed(url=url, source=s["name"], tier=s["type"]))
+            feeds.append(Feed(url=url, source=s["name"], tier=s["type"],
+                              lookback_hours=float(s.get("lookback_days") or 0) * 24))
     if cfg.get("national_feed"):
         feeds.append(Feed(url=cfg["national_feed"], source="Top stories", tier="national"))
     guardian = next((s for s in cfg["sources"] if s["name"] == "The Guardian"), None)
@@ -189,6 +193,35 @@ def is_video_or_audio(e, title: str, link: str) -> bool:
     return bool(VIDEO_TITLE_RE.match(title))
 
 
+IMG_RE = re.compile(r"<img[^>]+src=[\"']([^\"']+)", re.I)
+
+
+def https_only(url: str) -> str:
+    url = html.unescape(str(url or "")).strip()
+    return url if url.startswith("https://") else ""
+
+
+def entry_image(e, raw_summary: str) -> str:
+    """The story's photo: media tags, an image enclosure, or the first <img> in it."""
+    candidates = []
+    for m in list(e.get("media_content") or []):
+        kind = str(m.get("type") or m.get("medium") or "image").lower()
+        if kind.startswith("image") or kind == "":
+            candidates.append((int(m.get("width") or 0), m.get("url")))
+    for m in list(e.get("media_thumbnail") or []):
+        candidates.append((int(m.get("width") or 0), m.get("url")))
+    for m in list(e.get("enclosures") or []):
+        if str(m.get("type") or "").lower().startswith("image"):
+            candidates.append((0, m.get("href") or m.get("url")))
+    for c in sorted(candidates, key=lambda c: -c[0]):
+        url = https_only(c[1])
+        if url:
+            return url
+    content = " ".join(str(c.get("value", "")) for c in (e.get("content") or [])) + " " + (raw_summary or "")
+    m = IMG_RE.search(content)
+    return https_only(m.group(1)) if m else ""
+
+
 def is_google_news(url: str) -> bool:
     return urlparse(url).netloc.endswith("news.google.com")
 
@@ -197,7 +230,7 @@ def fetch_guardian(feed: Feed, since: datetime) -> FeedResult:
     """The Guardian's free Content API (its RSS feeds refuse automated readers)."""
     key = os.environ.get("GUARDIAN_API_KEY", "")
     url = (f"{feed.url}{'&' if '?' in feed.url else '?'}api-key={key}&page-size=30"
-           f"&from-date={since.date().isoformat()}&show-fields=trailText")
+           f"&from-date={since.date().isoformat()}&show-fields=trailText,thumbnail")
     try:
         r = requests.get(url, timeout=20, headers={"User-Agent": USER_AGENT})
     except requests.RequestException as ex:
@@ -222,15 +255,19 @@ def fetch_guardian(feed: Feed, since: datetime) -> FeedResult:
         link = res.get("webUrl", "")
         if not title or not link.startswith("http"):
             continue
-        summary = clean((res.get("fields") or {}).get("trailText", ""), 420)
+        fields = res.get("fields") or {}
+        summary = clean(fields.get("trailText", ""), 420)
         items.append(Item(id="", source=feed.source, title=title, summary=summary, link=link,
-                          published=when, tier=feed.tier, topic=feed.topic))
+                          published=when, tier=feed.tier, topic=feed.topic,
+                          image=https_only(fields.get("thumbnail", ""))))
         if len(items) >= (PER_SEARCH_CAP if feed.topic else PER_FEED_CAP):
             break
     return FeedResult(feed, True, "ok", items, len(results), newest)
 
 
 def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
+    if feed.lookback_hours:
+        since = min(since, datetime.now(timezone.utc) - timedelta(hours=feed.lookback_hours))
     if urlparse(feed.url).netloc == urlparse(GUARDIAN_API).netloc:
         return fetch_guardian(feed, since)
     google = is_google_news(feed.url)
@@ -293,7 +330,7 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
         items.append(Item(id="", source=source, title=title, summary=summary, link=link,
                           published=when, tier=feed.tier, topic=feed.topic,
                           national_rank=rank if feed.tier == "national" else 0,
-                          coverage=coverage))
+                          coverage=coverage, image="" if google else entry_image(e, raw_summary)))
         if len(items) >= cap:
             break
     return FeedResult(feed, True, "ok", items, len(entries), newest)
@@ -471,6 +508,28 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
     return out
 
 
+# ── What's already been shown ──────────────────────────────────
+
+SHOWN_DAYS = 7
+
+
+def load_shown() -> dict[str, str]:
+    """Links shown on recent pages → the date they were shown (kept on the site)."""
+    try:
+        data = json.loads((SITE / "shown.json").read_text(encoding="utf-8"))
+        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_shown(shown: dict[str, str], d: dict, today: str) -> None:
+    for x in d["national"] + d["interests_top"] + d["paid"] + [y for g in d["groups"] for y in g["items"]]:
+        shown[x["item"].link] = today
+    cutoff = (datetime.fromisoformat(today) - timedelta(days=SHOWN_DAYS)).date().isoformat()
+    keep = {k: v for k, v in shown.items() if v >= cutoff}
+    write_site("shown.json", json.dumps(keep, indent=0))
+
+
 # ── Choosing stories with Claude ───────────────────────────────
 
 SYSTEM = """You are the editor of a one-reader morning news page. You get a numbered list of new stories and the reader's interests, and you fill four parts of the page.
@@ -494,10 +553,12 @@ Rules:
 - Match interests precisely; a story must actually be about the interest.
 - Summaries: one or two short sentences in your own words, based only on the headline and summary given. Don't copy sentences. Neutral tone. If the feed gives little detail, keep it short rather than guessing.
 - Prefer reported pieces, analysis and explainers over hot takes and listicles.
+- For "national" and "interests_top": if the item you link has no [photo] marker, add "photo_id": the id of another item about the SAME event that has [photo], if there is one.
+- [shown before] items already appeared on an earlier page: don't use them again unless an outlet has nothing else. Items marked [n days old] are older pieces from outlets that publish less often; they're fine for the subscriptions roundup, but prefer fresh stories elsewhere.
 - "quiet": interests with nothing worth including today.
 
 Return ONLY a JSON object:
-{{"national": [{{"id": "s1", "event": "...", "outlets": 9, "summary": "..."}}],
+{{"national": [{{"id": "s1", "event": "...", "outlets": 9, "photo_id": "s7", "summary": "..."}}],
  "interests_top": [{{"id": "...", "why": "...", "summary": "..."}}],
  "paid": [{{"id": "...", "why": "...", "summary": "..."}}],
  "interests": [{{"title": "...", "items": [{{"id": "...", "summary": "..."}}]}}],
@@ -518,6 +579,14 @@ def describe_items(items: list[Item]) -> str:
     rows = []
     for it in items:
         marks = f" [TOP #{it.national_rank}, {it.coverage} outlets]" if it.national_rank else ""
+        if it.shown_before:
+            marks += " [shown before]"
+        if it.image:
+            marks += " [photo]"
+        if it.published:
+            age = (datetime.now(timezone.utc) - it.published).total_seconds() / 3600
+            if age > 36:
+                marks += f" [{int(age // 24)} days old]"
         line = f"{it.id} | {it.source} [{it.tier}]{marks} | {it.title}"
         if it.summary:
             line += f" | {it.summary}"
@@ -572,7 +641,8 @@ def group_paid(paid: list[dict], items: list[Item], cfg: dict, used_ids: set[str
         if not picked:
             fresh = sorted((it for it in items if it.source == s["name"] and it.tier == "paid"
                             and it.id not in used_ids),
-                           key=lambda it: it.published or datetime.min.replace(tzinfo=timezone.utc),
+                           key=lambda it: (not it.shown_before,
+                                           it.published or datetime.min.replace(tzinfo=timezone.utc)),
                            reverse=True)
             if fresh:
                 used_ids.add(fresh[0].id)
@@ -597,7 +667,11 @@ def resolve(plan: dict, items: list[Item], cfg: dict | None = None) -> dict:
         label = entry.get("why") or entry.get("event") or ""
         outlets = entry.get("outlets")
         note = f"{int(outlets)} outlets" if isinstance(outlets, (int, float)) and outlets > 1 else ""
-        return {"item": it, "label": str(label)[:60], "note": note,
+        photo = it.image
+        if not photo:
+            other = by_id.get(str(entry.get("photo_id", "")))
+            photo = other.image if other else ""
+        return {"item": it, "label": str(label)[:60], "note": note, "photo": photo,
                 "summary": str(entry.get("summary", "")).strip()[:400]}
 
     def many(entries, limit, only_tier=None):
@@ -650,6 +724,8 @@ h3.group{font:700 22px/1.15 "Newsreader",Georgia,serif;margin:22px 0 2px}
 h2+.story,h3+.story,.scores+.story{border-top:0}
 .story h4{font:700 19px/1.25 "Newsreader",Georgia,serif;margin:4px 0 6px;text-wrap:balance}
 .top .story h4{font-size:22px}
+.photo{display:block;margin:4px 0 10px;aspect-ratio:16/9;overflow:hidden;border-radius:3px;background:var(--hair)}
+.photo img{width:100%;height:100%;object-fit:cover;display:block}
 .story h4 a{text-decoration:none}.story h4 a:hover{text-decoration:underline}
 .story p{margin:0 0 6px;font-size:15px}
 .meta{font-size:13px;color:var(--soft);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
@@ -682,8 +758,14 @@ def ext_link(url: str, text: str, cls: str = "") -> str:
     return f'<a href="{safe_url(url)}" target="_blank" rel="noopener noreferrer"{c}>{esc(text)}</a>'
 
 
-def story_html(x: dict) -> str:
+def story_html(x: dict, photo: bool = False) -> str:
     it: Item = x["item"]
+    img = ""
+    picture = x.get("photo") or it.image
+    if photo and picture:
+        img = (f'<a class="photo" href="{safe_url(it.link)}" target="_blank" rel="noopener noreferrer" tabindex="-1">'
+               f'<img src="{safe_url(picture)}" alt="" loading="lazy" referrerpolicy="no-referrer" '
+               'onerror="this.parentNode.remove()"></a>')
     badges = []
     if x["label"]:
         badges.append(f'<span class="label">{esc(x["label"])}</span>')
@@ -692,7 +774,7 @@ def story_html(x: dict) -> str:
     if it.tier == "other":
         badges.append('<span class="new" title="Not one of your listed sources">New source</span>')
     summary = f"<p>{esc(x['summary'])}</p>" if x["summary"] else ""
-    return (f'<article class="story"><h4>{ext_link(it.link, it.title)}</h4>{summary}'
+    return (f'<article class="story">{img}<h4>{ext_link(it.link, it.title)}</h4>{summary}'
             f'<div class="meta">{ext_link(it.link, it.source + " →")}{"".join(badges)}</div></article>')
 
 
@@ -722,8 +804,8 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
     count = (len(d["national"]) + len(d["interests_top"]) + len(d["paid"])
              + sum(len(g["items"]) for g in d["groups"]))
     parts = ['<div class="top">',
-             '<section><h2>Top stories nationwide</h2>' + "".join(story_html(x) for x in d["national"]) + "</section>",
-             '<section><h2>Top from your interests</h2>' + "".join(story_html(x) for x in d["interests_top"]) + "</section>",
+             '<section><h2>Top stories nationwide</h2>' + "".join(story_html(x, photo=True) for x in d["national"]) + "</section>",
+             '<section><h2>Top from your interests</h2>' + "".join(story_html(x, photo=True) for x in d["interests_top"]) + "</section>",
              "</div>"]
     if d["paid"]:
         inner = []
@@ -856,6 +938,9 @@ def main() -> int:
             label = f"search: {r.feed.topic}" if r.feed.is_search else r.feed.source
             print(f"Feed failed ({label}): {r.status} — {r.feed.url}")
     items = merge(results, cfg)
+    shown = load_shown()
+    for it in items:
+        it.shown_before = it.link in shown
     tiers = {t: sum(it.tier == t for it in items) for t in ("paid", "free", "coverage", "team", "other")}
     print(f"Fetched {len(items)} new stories from {sum(r.ok for r in results)} feeds: {tiers}, "
           f"{sum(1 for it in items if it.national_rank)} national top stories.")
@@ -867,8 +952,11 @@ def main() -> int:
     scores = scoreboard(cfg, now_local.tzinfo)
     page = render_page(digest, cfg, now_local, len(items), problems, scores)
     write_site("index.html", page)
+    save_shown(shown, digest, now_local.date().isoformat())
     print(f"Page built: {len(digest['national'])} national, {len(digest['interests_top'])} interests top, "
-          f"{len(digest['paid'])} paid, {sum(len(g['items']) for g in digest['groups'])} interests.")
+          f"{len(digest['paid'])} paid, {sum(len(g['items']) for g in digest['groups'])} interests; "
+          f"{sum(1 for x in digest['national'] + digest['interests_top'] if x['photo'])} of 6 top stories have photos; "
+          f"{sum(it.shown_before for it in items)} stories were shown before.")
     if args.dry_run:
         return 0
     message = "\n".join(f"• {x['item'].title}" for x in digest["national"])[:900] or "Your digest is ready."
