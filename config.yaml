@@ -83,6 +83,8 @@ taste: >
 #                 and they get their own roundup)
 #   type: free  → trusted free sources (preferred after paid ones,
 #                 and first choice for your interests)
+#   type: coverage → big outlets used to measure how widely a story
+#                 is reported
 #   aliases: other names the outlet appears under in search results
 # Add a source with its name, type and feed address. A Substack's
 # feed is its address plus /feed.
@@ -135,9 +137,10 @@ sources:
     type: free
     home: https://www.theguardian.com/us
     feeds:
-      - https://www.theguardian.com/us-news/rss
-      - https://www.theguardian.com/world/rss
-      - https://www.theguardian.com/us/commentisfree/rss
+      # The Guardian's free Content API (its RSS feeds block automated
+      # readers). Your interests are also searched here each morning.
+      - https://content.guardianapis.com/search?section=us-news&order-by=newest
+      - https://content.guardianapis.com/search?section=world&order-by=newest
     aliases: [Guardian, the Guardian]
   - name: NPR
     type: free
@@ -149,6 +152,44 @@ sources:
       - https://feeds.npr.org/1032/rss.xml
       - https://feeds.npr.org/1039/rss.xml
 
-# Where "how widely reported" comes from: Google News's US top
-# stories, which ranks stories by how many outlets are covering them.
+  # ── Coverage outlets ──
+  # Major national outlets read mainly to measure how widely a story
+  # is being reported. The more of them cover an event, the bigger it
+  # is. They're linked only when none of your paid or free sources
+  # have the story.
+  - name: BBC News
+    type: coverage
+    feeds: [https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml]
+  - name: PBS News
+    type: coverage
+    feeds: [https://www.pbs.org/newshour/feeds/rss/headlines]
+    aliases: [PBS NewsHour, PBS]
+  - name: CBS News
+    type: coverage
+    feeds: [https://www.cbsnews.com/latest/rss/main]
+  - name: ABC News
+    type: coverage
+    feeds: [https://abcnews.go.com/abcnews/topstories]
+  - name: NBC News
+    type: coverage
+    feeds: [https://feeds.nbcnews.com/nbcnews/public/news]
+  - name: Axios
+    type: coverage
+    feeds: [https://api.axios.com/feed/]
+  - name: Politico
+    type: coverage
+    feeds: [https://rss.politico.com/politics-news.xml]
+  - name: The Hill
+    type: coverage
+    feeds: [https://thehill.com/news/feed/]
+  - name: Fox News
+    type: coverage
+    feeds: [https://moxie.foxnews.com/google-publisher/latest.xml]
+  - name: The Washington Post
+    type: coverage
+    feeds: [https://feeds.washingtonpost.com/rss/national]
+    aliases: [Washington Post]
+
+# Google News's US top stories, used as extra evidence of how widely
+# a story is reported on days when Google allows it.
 national_feed: https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en

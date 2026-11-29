@@ -50,7 +50,8 @@ USER_AGENT = "Mozilla/5.0 (compatible; MorningDigest/1.0; personal feed reader)"
 PER_FEED_CAP = 30
 PER_SEARCH_CAP = 12
 NATIONAL_CAP = 25
-MAX_ITEMS_TO_AI = 500
+MAX_ITEMS_TO_AI = 550
+GUARDIAN_API = "https://content.guardianapis.com"
 
 
 # ── Data ───────────────────────────────────────────────────────
@@ -59,7 +60,7 @@ MAX_ITEMS_TO_AI = 500
 class Feed:
     url: str
     source: str
-    tier: str = "other"        # paid | free | other | national
+    tier: str = "other"        # paid | free | coverage | team | other | national
     is_search: bool = False    # a Google News search for an interest or team
     topic: str = ""
 
@@ -97,6 +98,7 @@ def load_config() -> dict:
                          ("lookback_hours", 30), ("timezone", "America/Chicago"),
                          ("title", "The Morning Read"), ("taste", ""),
                          ("paid_roundup_size", 10), ("interests_roundup_size", 14),
+                         ("guardian_interest_search", True),
                          ("national_feed", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en")):
         cfg.setdefault(key, default)
     cfg["interests"] = [i if isinstance(i, dict) else {"name": str(i)} for i in cfg["interests"]]
@@ -131,9 +133,13 @@ def build_feeds(cfg: dict) -> list[Feed]:
             feeds.append(Feed(url=url, source=s["name"], tier=s["type"]))
     if cfg.get("national_feed"):
         feeds.append(Feed(url=cfg["national_feed"], source="Top stories", tier="national"))
+    guardian = next((s for s in cfg["sources"] if s["name"] == "The Guardian"), None)
     for i in cfg["interests"]:
-        feeds.append(Feed(url=google_news_feed(i.get("query") or i["name"]), source="Web search",
-                          is_search=True, topic=i["name"]))
+        q = i.get("query") or i["name"]
+        feeds.append(Feed(url=google_news_feed(q), source="Web search", is_search=True, topic=i["name"]))
+        if guardian and cfg.get("guardian_interest_search"):
+            feeds.append(Feed(url=f"{GUARDIAN_API}/search?q={quote_plus(q)}&order-by=newest",
+                              source="The Guardian", tier=guardian["type"], topic=i["name"]))
     for team in cfg["teams"]:
         for url in team.get("feeds", []) or []:
             feeds.append(Feed(url=url, source=f"{team['name']} news", tier="team", topic=team["name"]))
@@ -170,7 +176,46 @@ def is_google_news(url: str) -> bool:
     return urlparse(url).netloc.endswith("news.google.com")
 
 
+def fetch_guardian(feed: Feed, since: datetime) -> FeedResult:
+    """The Guardian's free Content API (its RSS feeds refuse automated readers)."""
+    key = os.environ.get("GUARDIAN_API_KEY") or "test"
+    url = (f"{feed.url}{'&' if '?' in feed.url else '?'}api-key={key}&page-size=30"
+           f"&from-date={since.date().isoformat()}&show-fields=trailText")
+    try:
+        r = requests.get(url, timeout=20, headers={"User-Agent": USER_AGENT})
+    except requests.RequestException as ex:
+        return FeedResult(feed, False, f"couldn't connect ({type(ex).__name__})")
+    if r.status_code != 200:
+        return FeedResult(feed, False, f"HTTP {r.status_code}")
+    results = (r.json().get("response") or {}).get("results") or []
+    items, newest = [], None
+    for res in results:
+        try:
+            when = datetime.fromisoformat(res["webPublicationDate"].replace("Z", "+00:00"))
+        except (KeyError, ValueError):
+            when = None
+        if when and (newest is None or when > newest):
+            newest = when
+        if when and when < since:
+            continue
+        if res.get("type") not in (None, "article", "liveblog"):
+            continue
+        title = clean(res.get("webTitle", ""), 220)
+        link = res.get("webUrl", "")
+        if not title or not link.startswith("http"):
+            continue
+        summary = clean((res.get("fields") or {}).get("trailText", ""), 420)
+        items.append(Item(id="", source=feed.source, title=title, summary=summary, link=link,
+                          published=when, tier=feed.tier, topic=feed.topic))
+        if len(items) >= (PER_SEARCH_CAP if feed.topic else PER_FEED_CAP):
+            break
+    return FeedResult(feed, True, "ok", items, len(results), newest)
+
+
 def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
+    if urlparse(feed.url).netloc == urlparse(GUARDIAN_API).netloc:
+        return fetch_guardian(feed, since)
+    google = is_google_news(feed.url)
     r = None
     for attempt in range(3):
         try:
@@ -180,7 +225,7 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
                 return FeedResult(feed, False, f"couldn't connect ({type(ex).__name__})")
             time.sleep(3)
             continue
-        if r.status_code in (429, 503) and attempt < 2:
+        if r.status_code in (429, 503) and attempt < (1 if google else 2):
             time.sleep(8 * (attempt + 1))  # being rate limited: back off and retry
             continue
         break
@@ -191,7 +236,6 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
     if not entries:
         return FeedResult(feed, False, "no stories in feed (may not be a feed address)")
     feed_title = clean((parsed.get("feed") or {}).get("title", ""), 60)
-    google = is_google_news(feed.url)
 
     cap = NATIONAL_CAP if feed.tier == "national" else PER_SEARCH_CAP if feed.is_search else PER_FEED_CAP
     items: list[Item] = []
@@ -236,13 +280,27 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
 
 
 def fetch_all(feeds: list[Feed], since: datetime) -> list[FeedResult]:
-    direct = [f for f in feeds if not is_google_news(f.url)]
+    def is_guardian(f):
+        return urlparse(f.url).netloc == urlparse(GUARDIAN_API).netloc
+
+    direct = [f for f in feeds if not is_google_news(f.url) and not is_guardian(f)]
     google = [f for f in feeds if is_google_news(f.url)]
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda f: fetch_feed(f, since), direct))
-    # Google News limits rapid requests, so those go one at a time.
-    for f in google:
+    # The Guardian's free key allows about one request a second.
+    for f in (f for f in feeds if is_guardian(f)):
         results.append(fetch_feed(f, since))
+        time.sleep(1.1)
+    # Google News limits rapid requests, so those go one at a time, and if it
+    # refuses twice in a row we stop asking for the rest of this run.
+    refusals = 0
+    for f in google:
+        if refusals >= 2:
+            results.append(FeedResult(f, False, "skipped: Google News is limiting requests today"))
+            continue
+        res = fetch_feed(f, since)
+        refusals = refusals + 1 if res.status in ("HTTP 429", "HTTP 503") else 0
+        results.append(res)
         time.sleep(1.5)
     return results
 
@@ -357,7 +415,7 @@ def norm_title(t: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", t.lower())[:90]
 
 
-TIER_ORDER = {"paid": 0, "free": 1, "national": 2, "team": 3, "other": 4}
+TIER_ORDER = {"paid": 0, "free": 1, "coverage": 2, "national": 3, "team": 4, "other": 5}
 
 
 def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
@@ -395,18 +453,18 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
 SYSTEM = """You are the editor of a one-reader morning news page. You get a numbered list of new stories and the reader's interests, and you fill four parts of the page.
 
 Each story line is: id | outlet [tier] [markers] | headline | summary (if any)
-Tiers: [paid] = the reader's subscriptions. [free] = trusted free sources (AP, The Guardian, NPR and others the reader chose). [team] = team news feeds. [other] = outlets found by web search.
-Marker [TOP #n, k outlets] = Google News US top stories: n is its rank (1 = biggest) and k is how many outlets it groups under that story. This is the measure of how widely a story is being reported nationally.
+Tiers: [paid] = the reader's subscriptions. [free] = trusted free sources (AP, The Guardian, NPR and others the reader chose). [coverage] = major national outlets read mainly to measure how widely a story is reported. [team] = team news feeds. [other] = outlets found by web search.
+Marker [TOP #n, k outlets] (only present on some days) = Google News US top stories: n is its rank (1 = biggest) and k is how many outlets it groups under that story.
 
 Fill these parts, in this order, never using the same story twice:
 
-1. "national": the 3 biggest stories in the country today, measured by how widely they are reported: lean on the [TOP] rank and outlet count, and on how many separate items in the list cover the same event. Each must be a different event. For each, link the best version of THAT event: a [paid] item if one covers it, otherwise a [free] item, otherwise the [TOP] item itself. Add "event": a 2-to-5-word label for the event.
+1. "national": the 3 biggest stories in the country today, measured by how widely they are reported. Count how many DIFFERENT outlets in the list (any tier) have an item about the same event; more outlets means bigger. Use [TOP] markers as extra evidence when present. Each must be a different event. For each, link the best version of THAT event: a [paid] item if one covers it, otherwise a [free] item, otherwise a [coverage] item, otherwise any item. Add "event": a 2-to-5-word label, and "outlets": the number of different outlets you counted.
 
-2. "interests_top": the 3 biggest headlines on the reader's interests today, from 3 different interests, about events not already in "national". Prefer [free] sources, then [other] and [team]. Use [paid] only if nothing else covers it. Add "why": the interest it serves.
+2. "interests_top": the 3 biggest headlines on the reader's interests today, from 3 different interests, about events not already in "national". Prefer [free] sources, then [other], [team] and [coverage]. Use [paid] only if nothing else covers it. Add "why": the interest it serves.
 
 3. "paid": a roundup of the best stories from [paid] items only, on any topic, most important first, up to {paid_n}. Skip trivial items (crosswords, games, recipes, newsletters about newsletters). Add "why": a few words on the topic.
 
-4. "interests": a roundup grouped by interest, up to {int_n} stories in total, at most 3 per interest, most important groups first. Prefer [free], [other] and [team] sources; new outlets are welcome because the reader uses this to discover good free sources. Use the reader's interest names as group titles, and "Soccer" for team news (up to 2 per team; real news only: results, injuries, transfers, coaching, previews; no betting tips). Use [paid] items here only when nothing else covers something important.
+4. "interests": a roundup grouped by interest, up to {int_n} stories in total, at most 3 per interest, most important groups first. Prefer [free], [other], [team] and [coverage] sources; new outlets are welcome because the reader uses this to discover good free sources. Use the reader's interest names as group titles, and "Soccer" for team news (up to 2 per team; real news only: results, injuries, transfers, coaching, previews; no betting tips). Use [paid] items here only when nothing else covers something important.
 
 Rules:
 - Only use ids from the list. Never invent stories, facts or links.
@@ -416,7 +474,7 @@ Rules:
 - "quiet": interests with nothing worth including today.
 
 Return ONLY a JSON object:
-{{"national": [{{"id": "s1", "event": "...", "summary": "..."}}],
+{{"national": [{{"id": "s1", "event": "...", "outlets": 9, "summary": "..."}}],
  "interests_top": [{{"id": "...", "why": "...", "summary": "..."}}],
  "paid": [{{"id": "...", "why": "...", "summary": "..."}}],
  "interests": [{{"title": "...", "items": [{{"id": "...", "summary": "..."}}]}}],
@@ -492,7 +550,10 @@ def resolve(plan: dict, items: list[Item]) -> dict:
             return None
         used.add(it.id)
         label = entry.get("why") or entry.get("event") or ""
-        return {"item": it, "label": str(label)[:60], "summary": str(entry.get("summary", "")).strip()[:400]}
+        outlets = entry.get("outlets")
+        note = f"{int(outlets)} outlets" if isinstance(outlets, (int, float)) and outlets > 1 else ""
+        return {"item": it, "label": str(label)[:60], "note": note,
+                "summary": str(entry.get("summary", "")).strip()[:400]}
 
     def many(entries, limit, only_tier=None):
         out = []
@@ -547,6 +608,7 @@ h2+.story,h3+.story,.scores+.story{border-top:0}
 .meta{font-size:13px;color:var(--soft);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
 .meta a{color:var(--acc);font-weight:600;text-decoration:none}
 .label{font-weight:600;color:var(--acc);background:var(--tag);padding:1px 7px;border-radius:3px}
+.count{color:var(--soft)}
 .new{font-weight:700;color:var(--new);background:var(--newbg);padding:1px 7px;border-radius:3px}
 .scores{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0 6px}
 .scores th,.scores td{text-align:left;padding:8px 6px;border-top:1px solid var(--hair);vertical-align:top}
@@ -578,6 +640,8 @@ def story_html(x: dict) -> str:
     badges = []
     if x["label"]:
         badges.append(f'<span class="label">{esc(x["label"])}</span>')
+    if x.get("note"):
+        badges.append(f'<span class="count" title="Outlets covering this story">{esc(x["note"])}</span>')
     if it.tier == "other":
         badges.append('<span class="new" title="Not one of your listed sources">New source</span>')
     summary = f"<p>{esc(x['summary'])}</p>" if x["summary"] else ""
@@ -739,7 +803,7 @@ def main() -> int:
             label = f"search: {r.feed.topic}" if r.feed.is_search else r.feed.source
             print(f"Feed failed ({label}): {r.status} — {r.feed.url}")
     items = merge(results, cfg)
-    tiers = {t: sum(it.tier == t for it in items) for t in ("paid", "free", "team", "other")}
+    tiers = {t: sum(it.tier == t for it in items) for t in ("paid", "free", "coverage", "team", "other")}
     print(f"Fetched {len(items)} new stories from {sum(r.ok for r in results)} feeds: {tiers}, "
           f"{sum(1 for it in items if it.national_rank)} national top stories.")
     if not items:
