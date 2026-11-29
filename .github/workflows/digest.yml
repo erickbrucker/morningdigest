@@ -89,20 +89,20 @@ jobs:
         run: python digest.py --check
 
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
       - name: Publish page
         id: deployment
         continue-on-error: true
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
       # GitHub occasionally fails to publish on the first try; wait and retry once.
       - name: Wait before retrying
         if: steps.deployment.outcome == 'failure'
         run: sleep 60
       - name: Publish page (second try)
         if: steps.deployment.outcome == 'failure'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
       - name: Send notification
         run: python digest.py --notify
