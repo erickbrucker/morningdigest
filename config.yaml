@@ -10,8 +10,8 @@ title: The Morning Read
 # How far back to look for new stories, in hours.
 lookback_hours: 30
 
-# How many stories go in each roundup at the bottom of the page.
-paid_roundup_size: 10
+# How many stories go in the roundups below the top stories.
+paid_per_source: 3          # from each of your subscriptions
 interests_roundup_size: 14
 
 # ── What the page looks like ──────────────────────────────────

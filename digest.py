@@ -97,7 +97,7 @@ def load_config() -> dict:
     for key, default in (("interests", []), ("teams", []), ("avoid", []), ("sources", []),
                          ("lookback_hours", 30), ("timezone", "America/Chicago"),
                          ("title", "The Morning Read"), ("taste", ""),
-                         ("paid_roundup_size", 10), ("interests_roundup_size", 14),
+                         ("paid_per_source", 3), ("interests_roundup_size", 14),
                          ("guardian_interest_search", True),
                          ("national_feed", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en")):
         cfg.setdefault(key, default)
@@ -466,7 +466,7 @@ Fill these parts, in this order, never using the same story twice:
 
 2. "interests_top": the 3 biggest headlines on the reader's interests today, from 3 different interests, about events not already in "national". Prefer [free] sources, then [other], [team] and [coverage]. Use [paid] only if nothing else covers it. Add "why": the interest it serves.
 
-3. "paid": a roundup of the best stories from [paid] items only, on any topic, most important first, up to {paid_n}. Skip trivial items (crosswords, games, recipes, newsletters about newsletters). Add "why": a few words on the topic.
+3. "paid": a roundup from the reader's subscriptions, using [paid] items only. For EACH paid outlet that has items in the list ({paid_names}), pick its best stories on any topic, up to {paid_n} per outlet, so every subscription is represented. Skip trivial items (crosswords, games, recipes, newsletters about newsletters, routine discussion threads). Add "why": a few words on the topic.
 
 4. "interests": a roundup grouped by interest, up to {int_n} stories in total, at most 3 per interest, most important groups first. Prefer [free], [other], [team] and [coverage] sources; new outlets are welcome because the reader uses this to discover good free sources. Use the reader's interest names as group titles, and "Soccer" for team news (up to 2 per team; real news only: results, injuries, transfers, coaching, previews; no betting tips). Use [paid] items here only when nothing else covers something important.
 
@@ -521,7 +521,9 @@ def choose(items: list[Item], cfg: dict) -> dict:
     workspace = (os.environ.get("ANTHROPIC_WORKSPACE_ID") or "").strip()
     client = anthropic.Anthropic(default_headers={"anthropic-workspace-id": workspace} if workspace else None)
     model = os.environ.get("CLAUDE_MODEL") or cfg.get("model") or DEFAULT_MODEL
-    system = SYSTEM.format(paid_n=cfg["paid_roundup_size"], int_n=cfg["interests_roundup_size"])
+    paid_names = ", ".join(s["name"] for s in cfg["sources"] if s["type"] == "paid")
+    system = SYSTEM.format(paid_n=cfg["paid_per_source"], paid_names=paid_names,
+                           int_n=cfg["interests_roundup_size"])
     user = describe_reader(cfg) + "\n\nToday's stories:\n" + describe_items(items)
     last_err = None
     for attempt in range(3):
@@ -541,7 +543,27 @@ def choose(items: list[Item], cfg: dict) -> dict:
     raise RuntimeError(f"Claude didn't return a usable digest: {last_err}")
 
 
-def resolve(plan: dict, items: list[Item]) -> dict:
+def group_paid(paid: list[dict], items: list[Item], cfg: dict, used_ids: set[str]) -> list[dict]:
+    """Up to N stories per subscription, in the order the subscriptions are listed.
+    A subscription with new stories that the AI skipped still gets its newest one."""
+    per = int(cfg["paid_per_source"])
+    out = []
+    for s in (s for s in cfg["sources"] if s["type"] == "paid"):
+        picked = [x for x in paid if x["item"].source == s["name"]][:per]
+        if not picked:
+            fresh = sorted((it for it in items if it.source == s["name"] and it.tier == "paid"
+                            and it.id not in used_ids),
+                           key=lambda it: it.published or datetime.min.replace(tzinfo=timezone.utc),
+                           reverse=True)
+            if fresh:
+                used_ids.add(fresh[0].id)
+                picked = [{"item": fresh[0], "label": "", "note": "", "summary": ""}]
+        if picked:
+            out.append({"title": s["name"], "home": s.get("home", ""), "items": picked})
+    return out
+
+
+def resolve(plan: dict, items: list[Item], cfg: dict | None = None) -> dict:
     """Swap ids for real stories and drop anything made up or repeated."""
     by_id = {it.id: it for it in items}
     used: set[str] = set()
@@ -571,7 +593,7 @@ def resolve(plan: dict, items: list[Item]) -> dict:
 
     national = many(plan.get("national"), 3)
     interests_top = many(plan.get("interests_top"), 3)
-    paid = many(plan.get("paid"), 30, only_tier="paid")
+    paid = many(plan.get("paid"), 60, only_tier="paid")
     groups = []
     for g in plan.get("interests") or []:
         if not isinstance(g, dict):
@@ -580,7 +602,9 @@ def resolve(plan: dict, items: list[Item]) -> dict:
         if picked:
             groups.append({"title": str(g.get("title", "More"))[:60], "items": picked})
     quiet = [str(q) for q in (plan.get("quiet") or [])][:15]
-    return {"national": national, "interests_top": interests_top, "paid": paid,
+    paid_groups = group_paid(paid, items, cfg, used) if cfg else [{"title": "", "home": "", "items": paid}]
+    return {"national": national, "interests_top": interests_top,
+            "paid": [x for g in paid_groups for x in g["items"]], "paid_groups": paid_groups,
             "groups": groups, "quiet": quiet}
 
 
@@ -683,8 +707,13 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
              '<section><h2>Top from your interests</h2>' + "".join(story_html(x) for x in d["interests_top"]) + "</section>",
              "</div>"]
     if d["paid"]:
+        inner = []
+        for g in d["paid_groups"]:
+            if g["title"]:
+                inner.append(f'<h3 class="group">{esc(g["title"])}</h3>')
+            inner += [story_html(x) for x in g["items"]]
         parts.append('<section class="roundup"><h2 class="big">From your subscriptions</h2>'
-                     + "".join(story_html(x) for x in d["paid"]) + "</section>")
+                     + "".join(inner) + "</section>")
     groups = list(d["groups"])
     if scores and not any(g["title"].strip().lower() == "soccer" for g in groups):
         groups.append({"title": "Soccer", "items": []})
@@ -815,7 +844,7 @@ def main() -> int:
         print("Nothing new today.")
         return 0
 
-    digest = resolve(choose(items, cfg), items)
+    digest = resolve(choose(items, cfg), items, cfg)
     scores = scoreboard(cfg, now_local.tzinfo)
     page = render_page(digest, cfg, now_local, len(items), problems, scores)
     write_site("index.html", page)
