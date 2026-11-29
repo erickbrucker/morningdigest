@@ -69,6 +69,19 @@ teams:
   - name: Richmond Kickers
     league: usa.usl.l1
 
+# ── Columns ───────────────────────────────────────────────────
+# Writers whose every piece you want, in a box of their own near the
+# top of the page. Shows their latest few, marking new ones.
+#   authors: their byline, for picking their pieces out of a feed
+columns:
+  - title: Alexandra Petri
+    source: The Atlantic
+    authors: [Alexandra Petri]
+    feeds:
+      - https://www.theatlantic.com/feed/author/alexandra-petri/
+      - https://www.theatlantic.com/feed/all/
+    show: 3
+
 # Anything you never want to see.
 avoid:
   - Celebrity gossip
@@ -130,6 +143,12 @@ sources:
     home: https://www.slowboring.com
     feeds:
       - https://www.slowboring.com/feed
+  - name: The Atlantic
+    type: paid
+    home: https://www.theatlantic.com
+    feeds:
+      - https://www.theatlantic.com/feed/all/
+    aliases: [Atlantic]
 
   - name: AP
     type: free
@@ -147,6 +166,28 @@ sources:
       - https://content.guardianapis.com/search?section=us-news&order-by=newest
       - https://content.guardianapis.com/search?section=world&order-by=newest
     aliases: [Guardian, the Guardian]
+  - name: The A.V. Club
+    type: free
+    home: https://www.avclub.com
+    feeds:
+      - https://www.avclub.com/rss
+    aliases: [AV Club, The AV Club, A.V. Club]
+  - name: ThePRP
+    type: free
+    home: https://www.theprp.com
+    feeds:
+      - https://www.theprp.com/feed/
+    aliases: [The PRP]
+  - name: Literary Hub
+    type: free
+    home: https://lithub.com
+    feeds:
+      - https://lithub.com/feed/
+    # Only book reviews and upcoming-book lists.
+    only:
+      categories: [book reviews, Book Marks, Reading Lists, new books]
+      title_words: [most anticipated, new books, books out, best reviewed, review]
+    aliases: [Lit Hub, LitHub]
   - name: NPR
     type: free
     home: https://www.npr.org

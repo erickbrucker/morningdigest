@@ -65,6 +65,7 @@ class Feed:
     is_search: bool = False    # a Google News search for an interest or team
     topic: str = ""
     lookback_hours: float = 0  # this source's own lookback, if longer than the default
+    only: dict | None = None   # keep only matching stories: {categories: [...], title_words: [...]}
 
 
 @dataclass
@@ -135,7 +136,8 @@ def build_feeds(cfg: dict) -> list[Feed]:
     for s in cfg["sources"]:
         for url in s.get("feeds", []) or []:
             feeds.append(Feed(url=url, source=s["name"], tier=s["type"],
-                              lookback_hours=float(s.get("lookback_days") or 0) * 24))
+                              lookback_hours=float(s.get("lookback_days") or 0) * 24,
+                              only=s.get("only")))
     if cfg.get("national_feed"):
         feeds.append(Feed(url=cfg["national_feed"], source="Top stories", tier="national"))
     guardian = next((s for s in cfg["sources"] if s["name"] == "The Guardian"), None)
@@ -221,6 +223,20 @@ def entry_image(e, raw_summary: str) -> str:
     content = " ".join(str(c.get("value", "")) for c in (e.get("content") or [])) + " " + (raw_summary or "")
     m = IMG_RE.search(content)
     return https_only(m.group(1)) if m else ""
+
+
+def matches_filter(e, title: str, only: dict) -> bool:
+    """For sources where you only want some sections (e.g. Lit Hub's book reviews)."""
+    authors = [str(a).lower() for a in (only.get("authors") or [])]
+    if authors:
+        names = " ".join([str(e.get("author", ""))] + [str(a.get("name", "")) for a in (e.get("authors") or [])]).lower()
+        return any(a in names for a in authors)
+    cats = {str(t.get("term", "")).strip().lower() for t in (e.get("tags") or [])}
+    wanted = {str(c).strip().lower() for c in (only.get("categories") or [])}
+    if wanted & cats:
+        return True
+    low = title.lower()
+    return any(str(w).lower() in low for w in (only.get("title_words") or []))
 
 
 def is_google_news(url: str) -> bool:
@@ -309,6 +325,8 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
         if not title or not link.startswith("http"):
             continue
         if is_video_or_audio(e, title, link):
+            continue
+        if feed.only and not matches_filter(e, title, feed.only):
             continue
         raw_summary = e.get("summary", "") or e.get("description", "")
         source = feed.source
@@ -506,6 +524,33 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
     out = out[:MAX_ITEMS_TO_AI]
     for i, it in enumerate(out, 1):
         it.id = f"s{i}"
+    return out
+
+
+# ── Columns (every piece by a writer you follow) ───────────────
+
+def fetch_columns(cfg: dict) -> list[dict]:
+    out = []
+    long_ago = datetime.now(timezone.utc) - timedelta(days=60)
+    fresh_after = datetime.now(timezone.utc) - timedelta(hours=cfg["lookback_hours"])
+    for c in cfg.get("columns") or []:
+        pieces, status = [], "ok"
+        for url in c.get("feeds") or []:
+            r = fetch_feed(Feed(url=url, source=c.get("source") or c["title"], tier="paid",
+                                only={"authors": c["authors"]} if c.get("authors") else None), long_ago)
+            if not r.ok:
+                status = r.status
+                print(f"Column feed failed ({c['title']}): {r.status} — {url}")
+            pieces += r.items
+        seen, unique = set(), []
+        for it in sorted(pieces, key=lambda i: i.published or long_ago, reverse=True):
+            if it.link not in seen:
+                seen.add(it.link)
+                unique.append(it)
+        show = unique[: int(c.get("show") or 3)]
+        out.append({"title": c["title"], "source": c.get("source", ""), "status": status,
+                    "items": [{"item": it, "new": bool(it.published and it.published >= fresh_after)}
+                              for it in show]})
     return out
 
 
@@ -730,6 +775,12 @@ h2+.story,h3+.story,.scores+.story{border-top:0}
 .top .story h4{font-size:22px}
 .photo{display:block;margin:4px 0 10px;aspect-ratio:16/9;overflow:hidden;border-radius:3px;background:var(--hair)}
 .photo img{width:100%;height:100%;object-fit:cover;display:block}
+.column{margin:18px 0 4px;padding:6px 20px 12px;border:1px solid var(--ink);border-top:4px solid var(--ink)}
+.column>h2.big{font:700 26px/1.1 "Newsreader",Georgia,serif;color:var(--ink);margin:14px 0 6px}
+.colsrc{font:400 15px "Public Sans",system-ui,sans-serif;color:var(--soft)}
+.column ul{list-style:none;margin:0;padding:0}
+.column li{padding:10px 0;border-top:1px solid var(--hair)}.column li:first-child{border-top:0}
+.column h4{font:700 19px/1.25 "Newsreader",Georgia,serif;margin:0 0 4px}.column h4 a{text-decoration:none}
 .story h4 a{text-decoration:none}.story h4 a:hover{text-decoration:underline}
 .story p{margin:0 0 6px;font-size:15px}
 .meta{font-size:13px;color:var(--soft);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
@@ -803,7 +854,7 @@ def page_shell(title: str, date_line: str, body: str) -> str:
 
 
 def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
-                scores: list[dict]) -> str:
+                scores: list[dict], columns: list[dict] | None = None) -> str:
     date = now_local.strftime("%A, %B ") + str(now_local.day) + now_local.strftime(", %Y")
     count = (len(d["national"]) + len(d["interests_top"]) + len(d["paid"])
              + sum(len(g["items"]) for g in d["groups"]))
@@ -811,6 +862,20 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
              '<section><h2>Top stories nationwide</h2>' + "".join(story_html(x, photo=True) for x in d["national"]) + "</section>",
              '<section><h2>Top from your interests</h2>' + "".join(story_html(x, photo=True) for x in d["interests_top"]) + "</section>",
              "</div>"]
+    for col in columns or []:
+        rows = []
+        for x in col["items"]:
+            it = x["item"]
+            when = it.published.astimezone(now_local.tzinfo) if it.published else None
+            date_txt = f"{when.strftime('%b')} {when.day}" if when else ""
+            new = '<span class="new">New</span>' if x["new"] else ""
+            rows.append(f'<li><h4>{ext_link(it.link, it.title)}</h4>'
+                        f'<div class="meta"><span>{esc(date_txt)}</span>{new}</div></li>')
+        if not rows:
+            rows.append(f'<li class="note">Nothing from {esc(col["title"])} could be loaded today.</li>')
+        src = f' <span class="colsrc">in {esc(col["source"])}</span>' if col["source"] else ""
+        parts.append(f'<section class="column"><h2 class="big">{esc(col["title"])}{src}</h2>'
+                     f'<ul>{"".join(rows)}</ul></section>')
     if d["paid"]:
         inner = []
         for g in d["paid_groups"]:
@@ -916,6 +981,11 @@ def run_check(cfg: dict, dry_run: bool) -> int:
               + ("" if r.ok else f"  ({r.status})"))
         rows.append(f"<tr><td>{'✅' if r.ok else '❌'} {esc(state)}</td><td>{esc(r.feed.source)}</td>"
                     f"<td>{len(r.items)}</td><td>{esc(newest)}</td><td style='word-break:break-all'>{esc(r.feed.url)}</td></tr>")
+    for col in fetch_columns(cfg):
+        line = f"COLUMN {col['title']}: {len(col['items'])} pieces ({col['status']})"
+        print(line + "".join(f" | {x['item'].title}" for x in col["items"]))
+        rows.append(f"<tr><td>{'✅' if col['items'] else '❌'} {esc(col['status'])}</td><td>Column: {esc(col['title'])}</td>"
+                    f"<td>{len(col['items'])}</td><td></td><td></td></tr>")
     scores = scoreboard(cfg, ZoneInfo(cfg["timezone"]))
     for s in scores:
         print(f"SCORE {s['name']}: {s['last']} | {s['next']}")
@@ -953,7 +1023,11 @@ def main() -> int:
         if not r.ok:
             label = f"search: {r.feed.topic}" if r.feed.is_search else r.feed.source
             print(f"Feed failed ({label}): {r.status} — {r.feed.url}")
-    items = merge(results, cfg)
+    columns = fetch_columns(cfg)
+    column_links = {x["item"].link for c in columns for x in c["items"]}
+    items = [it for it in merge(results, cfg) if it.link not in column_links]
+    for n, it in enumerate(items, 1):
+        it.id = f"s{n}"
     shown = load_shown()
     for it in items:
         it.shown_before = it.link in shown
@@ -966,7 +1040,7 @@ def main() -> int:
 
     digest = resolve(choose(items, cfg), items, cfg)
     scores = scoreboard(cfg, now_local.tzinfo)
-    page = render_page(digest, cfg, now_local, len(items), problems, scores)
+    page = render_page(digest, cfg, now_local, len(items), problems, scores, columns)
     write_site("index.html", page)
     save_shown(shown, digest, now_local.date().isoformat())
     print(f"Page built: {len(digest['national'])} national, {len(digest['interests_top'])} interests top, "
