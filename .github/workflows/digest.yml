@@ -4,7 +4,7 @@ on:
   schedule:
     # GitHub's schedules are in UTC and sometimes don't fire at all, so there
     # are several tries each morning. The "pick" job lets the first one at or
-    # after 4:30 am Central go ahead and skips the rest once today's issue is
+    # after 4:30 am Central go ahead and skips the rest once today's issue is 
     # out. Works across daylight saving time.
     - cron: "41 9 * * *"
     - cron: "41 10 * * *"
