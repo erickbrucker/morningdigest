@@ -554,6 +554,67 @@ def fetch_columns(cfg: dict) -> list[dict]:
     return out
 
 
+# ── Funny pages ────────────────────────────────────────────────
+
+IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.I)
+ATTR_RE = re.compile(r"""(\w+)=["']([^"']*)["']""")
+
+
+def fetch_comics(cfg: dict) -> list[dict]:
+    """The latest strip or post from each comic. Images are shown only for comics
+    marked show_image (e.g. xkcd, which allows non-commercial reuse with credit)."""
+    out = []
+    fresh_after = datetime.now(timezone.utc) - timedelta(hours=cfg["lookback_hours"])
+    for c in cfg.get("comics") or []:
+        entry = {"name": c["name"], "home": c.get("home", ""), "title": "", "link": "", "image": "",
+                 "caption": "", "new": False, "ok": False}
+        try:
+            r = requests.get(c["feed"], timeout=20, headers={"User-Agent": USER_AGENT})
+            r.raise_for_status()
+            entries = feedparser.parse(r.content).entries
+        except (requests.RequestException, KeyError) as ex:
+            print(f"Comic failed ({c['name']}): {ex}")
+            out.append(entry)
+            continue
+        if entries:
+            e = entries[0]
+            when = entry_time(e)
+            raw = " ".join(str(x.get("value", "")) for x in (e.get("content") or [])) + " " + (e.get("summary") or "")
+            entry.update(ok=True, title=clean(e.get("title", ""), 160), link=e.get("link", ""),
+                         new=bool(when and when >= fresh_after))
+            if c.get("show_image"):
+                tag = IMG_TAG_RE.search(raw)
+                if tag:
+                    attrs = {k.lower(): html.unescape(v) for k, v in ATTR_RE.findall(tag.group(0))}
+                    entry["image"] = https_only(attrs.get("src", ""))
+                    entry["caption"] = clean(attrs.get("title", ""), 400)
+        out.append(entry)
+    return out
+
+
+def comics_html(comics: list[dict], cfg: dict) -> str:
+    if not comics and not cfg.get("funny_pages_links"):
+        return ""
+    cards = []
+    for c in comics:
+        if not c["ok"]:
+            cards.append(f'<div class="comic"><h3 class="group">{esc(c["name"])}</h3>'
+                         '<p class="note">Couldn\'t load today.</p></div>')
+            continue
+        new = '<span class="new">New</span>' if c["new"] else ""
+        img = ""
+        if c["image"]:
+            img = (f'<a class="strip" href="{safe_url(c["link"])}" target="_blank" rel="noopener noreferrer">'
+                   f'<img src="{safe_url(c["image"])}" alt="{esc(c["title"])}" loading="lazy" referrerpolicy="no-referrer"></a>')
+        cap = f'<p class="caption">{esc(c["caption"])}</p>' if c["caption"] else ""
+        cards.append(f'<div class="comic"><h3 class="group">{esc(c["name"])}</h3>'
+                     f'<h4>{ext_link(c["link"], c["title"])} {new}</h4>{img}{cap}</div>')
+    links = "".join(ext_link(l["url"], l["name"]) for l in (cfg.get("funny_pages_links") or []))
+    more = f'<div class="subs">{links}</div>' if links else ""
+    return (f'<section class="roundup"><h2 class="big">Funny pages</h2>{"".join(cards)}'
+            f'{"<h2>Today&#39;s newspaper strips</h2>" + more if more else ""}</section>')
+
+
 # ── What's already been shown ──────────────────────────────────
 
 SHOWN_DAYS = 7
@@ -781,6 +842,12 @@ h2+.story,h3+.story,.scores+.story{border-top:0}
 .column ul{list-style:none;margin:0;padding:0}
 .column li{padding:10px 0;border-top:1px solid var(--hair)}.column li:first-child{border-top:0}
 .column h4{font:700 19px/1.25 "Newsreader",Georgia,serif;margin:0 0 4px}.column h4 a{text-decoration:none}
+.comic{padding:4px 0 14px;border-top:1px solid var(--hair)}.comic:first-of-type{border-top:0}
+.comic h4{font:700 19px/1.25 "Newsreader",Georgia,serif;margin:0 0 8px}.comic h4 a{text-decoration:none}
+.comic h4 .new{font:700 12px "Public Sans",system-ui,sans-serif;vertical-align:middle}
+.strip{display:block;background:#fff;padding:8px;border-radius:3px;max-width:740px}
+.strip img{max-width:100%;height:auto;display:block;margin:0 auto}
+.caption{font-size:14px;color:var(--soft);font-style:italic;max-width:740px;margin:8px 0 0}
 .story h4 a{text-decoration:none}.story h4 a:hover{text-decoration:underline}
 .story p{margin:0 0 6px;font-size:15px}
 .meta{font-size:13px;color:var(--soft);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
@@ -854,7 +921,8 @@ def page_shell(title: str, date_line: str, body: str) -> str:
 
 
 def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
-                scores: list[dict], columns: list[dict] | None = None) -> str:
+                scores: list[dict], columns: list[dict] | None = None,
+                comics: list[dict] | None = None) -> str:
     date = now_local.strftime("%A, %B ") + str(now_local.day) + now_local.strftime(", %Y")
     count = (len(d["national"]) + len(d["interests_top"]) + len(d["paid"])
              + sum(len(g["items"]) for g in d["groups"]))
@@ -897,6 +965,7 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
         inner.append(f'<p class="note">Quiet today: {esc(", ".join(d["quiet"]))}.</p>')
     parts.append('<section class="roundup"><h2 class="big">Your interests</h2>' + "".join(inner) + "</section>")
 
+    parts.append(comics_html(comics or [], cfg))
     paid_sources = [s for s in cfg["sources"] if s["type"] == "paid"]
     links = "".join(ext_link(s.get("home") or (s.get("feeds") or ["#"])[0], s["name"]) for s in paid_sources)
     foot = f'<section><h2>Your subscriptions</h2><div class="subs">{links}</div>'
@@ -981,6 +1050,8 @@ def run_check(cfg: dict, dry_run: bool) -> int:
               + ("" if r.ok else f"  ({r.status})"))
         rows.append(f"<tr><td>{'✅' if r.ok else '❌'} {esc(state)}</td><td>{esc(r.feed.source)}</td>"
                     f"<td>{len(r.items)}</td><td>{esc(newest)}</td><td style='word-break:break-all'>{esc(r.feed.url)}</td></tr>")
+    for c in fetch_comics(cfg):
+        print(f"COMIC {c['name']}: {'OK' if c['ok'] else 'FAILED'} | {c['title']} | image: {bool(c['image'])}")
     for col in fetch_columns(cfg):
         line = f"COLUMN {col['title']}: {len(col['items'])} pieces ({col['status']})"
         print(line + "".join(f" | {x['item'].title}" for x in col["items"]))
@@ -1040,7 +1111,8 @@ def main() -> int:
 
     digest = resolve(choose(items, cfg), items, cfg)
     scores = scoreboard(cfg, now_local.tzinfo)
-    page = render_page(digest, cfg, now_local, len(items), problems, scores, columns)
+    comics = fetch_comics(cfg)
+    page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics)
     write_site("index.html", page)
     save_shown(shown, digest, now_local.date().isoformat())
     print(f"Page built: {len(digest['national'])} national, {len(digest['interests_top'])} interests top, "

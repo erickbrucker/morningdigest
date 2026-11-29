@@ -82,6 +82,26 @@ columns:
       - https://www.theatlantic.com/feed/all/
     show: 3
 
+# ── Funny pages ───────────────────────────────────────────────
+# The latest from each comic. show_image puts the strip itself on the
+# page; only use it for comics whose license allows that (xkcd does,
+# for non-commercial use with credit). Others show as a link.
+comics:
+  - name: xkcd
+    home: https://xkcd.com
+    feed: https://xkcd.com/rss.xml
+    show_image: true
+  - name: The Comics Curmudgeon
+    home: https://joshreads.com
+    feed: https://joshreads.com/feed/
+
+# Links to today's newspaper strips (those sites don't offer feeds).
+funny_pages_links:
+  - name: GoComics
+    url: https://www.gocomics.com/comics
+  - name: Comics Kingdom
+    url: https://comicskingdom.com
+
 # Anything you never want to see.
 avoid:
   - Celebrity gossip
