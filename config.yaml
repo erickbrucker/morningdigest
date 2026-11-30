@@ -106,8 +106,6 @@ daily_sections:
         feeds: [https://phys.org/rss-feed/biology-news/plants-animals/]
       - name: Smithsonian Magazine
         feeds: [https://www.smithsonianmag.com/rss/science-nature/]
-      - name: New Scientist
-        feeds: [https://www.newscientist.com/subject/life/feed/]
       - name: BBC News
         feeds: [https://feeds.bbci.co.uk/news/science_and_environment/rss.xml]
     searches: [animals, wildlife]
