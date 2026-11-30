@@ -99,34 +99,22 @@ music_roundup:
       feeds: [https://www.stereogum.com/feed/]
     - name: Bandcamp Daily
       feeds: [https://daily.bandcamp.com/feed]
-    - name: Post-Trash
-      feeds: [https://posttrash.com/feed/]
     - name: No Echo
       feeds: [https://www.noecho.net/feed]
     - name: IDIOTEQ
       feeds: [https://idioteq.com/feed/]
     - name: The Quietus
       feeds: [https://thequietus.com/feed/]
-    - name: Treble
-      feeds: [https://www.treblezine.com/feed/]
-    - name: Exclaim!
-      feeds: [https://exclaim.ca/rss]
-    - name: The FADER
-      feeds: [https://www.thefader.com/rss.xml]
     - name: Uproxx Music
       feeds: [https://uproxx.com/music/feed/]
     - name: Consequence
       feeds: [https://consequence.net/feed/]
-    - name: Paste Music
-      feeds: [https://www.pastemagazine.com/music/feed]
     - name: Rolling Stone reviews
       feeds: [https://www.rollingstone.com/music/music-album-reviews/feed/]
     - name: Spectrum Culture
       feeds: [https://spectrumculture.com/feed/]
     - name: Glide Magazine
       feeds: [https://glidemagazine.com/feed/]
-    - name: Clash
-      feeds: [https://www.clashmusic.com/feed/]
     - name: Dying Scene
       feeds: [https://dyingscene.com/feed/]
     - name: No Depression
