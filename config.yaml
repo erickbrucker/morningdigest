@@ -84,6 +84,32 @@ columns:
       - https://www.theatlantic.com/feed/all/
     show: 3
 
+# ── New Music Friday ──────────────────────────────────────────
+# Once a week, a roundup of reviews of new records in these genres,
+# from music critics plus whatever the web search turns up.
+music_roundup:
+  day: Friday
+  genres: [Punk, Hip hop, Folk]
+  per_genre: 3
+  lookback_days: 7
+  sources:
+    - name: Pitchfork
+      feeds: [https://pitchfork.com/feed/feed-album-reviews/rss]
+    - name: Stereogum
+      feeds: [https://www.stereogum.com/feed/]
+    - name: Bandcamp Daily
+      feeds: [https://daily.bandcamp.com/feed]
+    - name: BrooklynVegan
+      feeds: [https://www.brooklynvegan.com/feed/]
+    - name: Punknews.org
+      feeds: [https://www.punknews.org/rss/reviews]
+    - name: Okayplayer
+      feeds: [https://www.okayplayer.com/feed]
+    - name: No Depression
+      feeds: [https://www.nodepression.com/feed/]
+    - name: Aquarium Drunkard
+      feeds: [https://aquariumdrunkard.com/feed/]
+
 # ── On this day ───────────────────────────────────────────────
 # Near the bottom of the page: the Times's front page from this date
 # (its Learning Network posts one daily) and a few anniversaries from

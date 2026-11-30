@@ -132,7 +132,13 @@ def google_news_feed(query: str) -> str:
     return f"https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en"
 
 
-def build_feeds(cfg: dict) -> list[Feed]:
+def music_day(cfg: dict, today) -> bool:
+    m = cfg.get("music_roundup") or {}
+    days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    return bool(m) and str(m.get("day", "Friday")).lower() == days[today.weekday()]
+
+
+def build_feeds(cfg: dict, music: bool = False) -> list[Feed]:
     feeds: list[Feed] = []
     for s in cfg["sources"]:
         for url in s.get("feeds", []) or []:
@@ -153,6 +159,16 @@ def build_feeds(cfg: dict) -> list[Feed]:
             feeds.append(Feed(url=url, source=f"{team['name']} news", tier="team", topic=team["name"]))
         feeds.append(Feed(url=google_news_feed(f'"{team["name"]}"'), source="Web search",
                           is_search=True, topic=team["name"]))
+    if music:
+        m = cfg.get("music_roundup") or {}
+        hours = float(m.get("lookback_days") or 7) * 24
+        for src in m.get("sources") or []:
+            for url in src.get("feeds") or []:
+                feeds.append(Feed(url=url, source=src["name"], tier="music", lookback_hours=hours,
+                                  only=src.get("only")))
+        for genre in m.get("genres") or []:
+            feeds.append(Feed(url=google_news_feed(f"{genre} album review"), source="Web search",
+                              is_search=True, topic=f"{genre} album reviews"))
     return feeds
 
 
@@ -495,7 +511,7 @@ def norm_title(t: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", t.lower())[:90]
 
 
-TIER_ORDER = {"paid": 0, "free": 1, "coverage": 2, "national": 3, "team": 4, "other": 5}
+TIER_ORDER = {"paid": 0, "free": 1, "music": 2, "coverage": 3, "national": 4, "team": 5, "other": 6}
 
 
 def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
@@ -775,7 +791,7 @@ def save_shown(shown: dict[str, str], d: dict, today: str) -> None:
 SYSTEM = """You are the editor of a one-reader morning news page. You get a numbered list of new stories and the reader's interests, and you fill four parts of the page.
 
 Each story line is: id | outlet [tier] [markers] | headline | summary (if any)
-Tiers: [paid] = the reader's subscriptions. [free] = trusted free sources (AP, The Guardian, NPR and others the reader chose). [coverage] = major national outlets read mainly to measure how widely a story is reported. [team] = team news feeds. [other] = outlets found by web search.
+Tiers: [paid] = the reader's subscriptions. [free] = trusted free sources (AP, The Guardian, NPR and others the reader chose). [coverage] = major national outlets read mainly to measure how widely a story is reported. [music] = music critics and review sites (Fridays only). [team] = team news feeds. [other] = outlets found by web search.
 Marker [TOP #n, k outlets] (only present on some days) = Google News US top stories: n is its rank (1 = biggest) and k is how many outlets it groups under that story.
 
 Fill these parts, in this order, never using the same story twice:
@@ -788,6 +804,7 @@ Fill these parts, in this order, never using the same story twice:
 
 4. "interests": a roundup grouped by interest, up to {int_n} stories in total, at most 3 per interest, most important groups first. Prefer [free], [other], [team] and [coverage] sources; new outlets are welcome because the reader uses this to discover good free sources. Use the reader's interest names as group titles, and "Soccer" for team news (up to 2 per team; real news only: results, injuries, transfers, coaching, previews; no betting tips). Use [paid] items here only when nothing else covers something important.
 
+{music_part}
 Rules:
 - Only use ids from the list. Never invent stories, facts or links.
 - Match interests precisely; a story must actually be about the interest.
@@ -802,7 +819,11 @@ Return ONLY a JSON object:
  "interests_top": [{{"id": "...", "why": "...", "summary": "..."}}],
  "paid": [{{"id": "...", "why": "...", "summary": "..."}}],
  "interests": [{{"title": "...", "items": [{{"id": "...", "summary": "..."}}]}}],
- "quiet": ["..."]}}"""
+ {music_json}"quiet": ["..."]}}"""
+
+MUSIC_PART = """
+5. "music": it's Friday, so add a New Music roundup: reviews of NEW albums and EPs (out this week or very recently) in these genres: {genres}. Up to {per} per genre, grouped by genre, using the genre names as titles. Only actual reviews or substantial write-ups of a specific new record, not tour dates, singles, news or lists. Prefer [music] sources (music critics and review sites), then any others. Add "artist_album": "Artist – Album title" when the headline makes it clear.
+"""
 
 
 def describe_reader(cfg: dict) -> str:
@@ -842,7 +863,7 @@ def extract_json(text: str) -> dict:
     return json.loads(text[start : end + 1])
 
 
-def choose(items: list[Item], cfg: dict) -> dict:
+def choose(items: list[Item], cfg: dict, music: bool = False) -> dict:
     import anthropic
 
     # Keys that aren't tied to a workspace need the workspace named on each request.
@@ -850,8 +871,14 @@ def choose(items: list[Item], cfg: dict) -> dict:
     client = anthropic.Anthropic(default_headers={"anthropic-workspace-id": workspace} if workspace else None)
     model = os.environ.get("CLAUDE_MODEL") or cfg.get("model") or DEFAULT_MODEL
     paid_names = ", ".join(s["name"] for s in cfg["sources"] if s["type"] == "paid")
+    m = cfg.get("music_roundup") or {}
+    music_part = MUSIC_PART.format(genres=", ".join(m.get("genres") or []),
+                                   per=int(m.get("per_genre") or 3)) if music else ""
+    music_json = ('"music": [{{"title": "Punk", "items": [{{"id": "...", "artist_album": "...", '
+                  '"summary": "..."}}]}}],\n ').replace("{{", "{").replace("}}", "}") if music else ""
     system = SYSTEM.format(paid_n=cfg["paid_per_source"], paid_names=paid_names,
-                           int_n=cfg["interests_roundup_size"])
+                           int_n=cfg["interests_roundup_size"], music_part=music_part,
+                           music_json=music_json)
     user = describe_reader(cfg) + "\n\nToday's stories:\n" + describe_items(items)
     last_err = None
     for attempt in range(3):
@@ -934,11 +961,21 @@ def resolve(plan: dict, items: list[Item], cfg: dict | None = None) -> dict:
         picked = many(g.get("items"), 6)
         if picked:
             groups.append({"title": str(g.get("title", "More"))[:60], "items": picked})
+    music = []
+    for g in plan.get("music") or []:
+        if not isinstance(g, dict):
+            continue
+        picked = many(g.get("items"), 4)
+        for x in picked:
+            src = next((e for e in g.get("items") or [] if isinstance(e, dict) and str(e.get("id")) == x["item"].id), {})
+            x["label"] = str(src.get("artist_album", ""))[:90]
+        if picked:
+            music.append({"title": str(g.get("title", "Music"))[:40], "items": picked})
     quiet = [str(q) for q in (plan.get("quiet") or [])][:15]
     paid_groups = group_paid(paid, items, cfg, used) if cfg else [{"title": "", "home": "", "items": paid}]
     return {"national": national, "interests_top": interests_top,
             "paid": [x for g in paid_groups for x in g["items"]], "paid_groups": paid_groups,
-            "groups": groups, "quiet": quiet}
+            "groups": groups, "music": music, "quiet": quiet}
 
 
 # ── The page ───────────────────────────────────────────────────
@@ -1132,6 +1169,14 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
         inner.append(f'<p class="note">Quiet today: {esc(", ".join(d["quiet"]))}.</p>')
     parts.append('<section class="roundup"><h2 class="big">Your interests</h2>' + "".join(inner) + "</section>")
 
+    if d.get("music"):
+        inner = []
+        for g in d["music"]:
+            inner.append(f'<h3 class="group">{esc(g["title"])}</h3>')
+            inner += [story_html(x) for x in g["items"]]
+        parts.append('<section class="roundup"><h2 class="big">New Music Friday</h2>'
+                     '<p class="note" style="margin-top:0">Reviews of this week\'s new records.</p>'
+                     + "".join(inner) + "</section>")
     parts.append(history_html(history or {}, now_local.date()))
     parts.append(comics_html(comics or [], cfg))
     paid_sources = [s for s in cfg["sources"] if s["type"] == "paid"]
@@ -1207,7 +1252,7 @@ def send_pending() -> int:
 
 def run_check(cfg: dict, dry_run: bool) -> int:
     since = datetime.now(timezone.utc) - timedelta(hours=cfg["lookback_hours"])
-    feeds = [f for f in build_feeds(cfg) if not f.is_search]
+    feeds = [f for f in build_feeds(cfg, music=True) if not f.is_search]
     results = fetch_all(feeds, since)
     broken = sum(not r.ok for r in results)
     rows = []
@@ -1259,7 +1304,8 @@ def main() -> int:
 
     now_local = datetime.now(ZoneInfo(cfg["timezone"]))
     since = datetime.now(timezone.utc) - timedelta(hours=cfg["lookback_hours"])
-    results = fetch_all(build_feeds(cfg), since)
+    music = music_day(cfg, now_local.date()) or os.environ.get("FORCE_MUSIC") == "1"
+    results = fetch_all(build_feeds(cfg, music=music), since)
     problems = sorted({r.feed.source for r in results if not r.ok and not r.feed.is_search})
     for r in results:
         if not r.ok:
@@ -1287,7 +1333,7 @@ def main() -> int:
         print("Nothing new today.")
         return 0
 
-    digest = resolve(choose(items, cfg), items, cfg)
+    digest = resolve(choose(items, cfg, music=music), items, cfg)
     scores = scoreboard(cfg, now_local.tzinfo)
     comics = fetch_comics(cfg)
     history = fetch_history(cfg, now_local.date())
