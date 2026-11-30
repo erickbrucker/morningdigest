@@ -570,6 +570,9 @@ def fetch_history(cfg: dict, today) -> dict:
     # The Times: its Learning Network publishes a front page from this date each day.
     since = datetime.now(timezone.utc) - timedelta(days=3)
     words = [w.lower() for w in (h.get("nyt_title_words") or ["from the front page"])]
+    # The Times writes dates AP-style ("Nov. 29", "March 5"); prefer today's.
+    ap = ["Jan.", "Feb.", "March", "April", "May", "June", "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec."]
+    todays = f"{ap[today.month - 1]} {today.day},".lower()
     best = None
     for url in h.get("nyt_feeds") or []:
         r = fetch_feed(Feed(url=url, source="The New York Times", tier="paid"), since)
@@ -578,8 +581,9 @@ def fetch_history(cfg: dict, today) -> dict:
             continue
         for it in r.items:
             if any(w in it.title.lower() for w in words) or "/learning/from-the-front-page" in it.link:
-                if best is None or (it.published or since) > (best.published or since):
-                    best = it
+                rank = (todays in it.title.lower(), it.published or since)
+                if best is None or rank > best_rank:
+                    best, best_rank = it, rank
     out["nyt"] = best
     # Wikipedia: selected anniversaries.
     try:

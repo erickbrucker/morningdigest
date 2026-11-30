@@ -89,7 +89,6 @@ columns:
 # Wikipedia's "On this day", spread across the centuries.
 history:
   nyt_feeds:
-    - https://rss.nytimes.com/services/xml/rss/nyt/Learning.xml
     - https://www.nytimes.com/svc/collections/v1/publish/https://www.nytimes.com/section/learning/rss.xml
   nyt_title_words: [from the front page]
   wikipedia_events: 3
