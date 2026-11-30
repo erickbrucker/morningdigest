@@ -159,6 +159,15 @@ def build_feeds(cfg: dict, music: bool = False) -> list[Feed]:
             feeds.append(Feed(url=url, source=f"{team['name']} news", tier="team", topic=team["name"]))
         feeds.append(Feed(url=google_news_feed(f'"{team["name"]}"'), source="Web search",
                           is_search=True, topic=team["name"]))
+    for sec in cfg.get("daily_sections") or []:
+        hours = float(sec.get("lookback_days") or 0) * 24
+        for src in sec.get("sources") or []:
+            for url in src.get("feeds") or []:
+                feeds.append(Feed(url=url, source=src["name"], tier="section", topic=sec["title"],
+                                  lookback_hours=hours, only=src.get("only")))
+        for q in sec.get("searches") or []:
+            feeds.append(Feed(url=google_news_feed(q), source="Web search", is_search=True,
+                              topic=sec["title"]))
     if music:
         m = cfg.get("music_roundup") or {}
         hours = float(m.get("lookback_days") or 7) * 24
@@ -511,7 +520,7 @@ def norm_title(t: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", t.lower())[:90]
 
 
-TIER_ORDER = {"paid": 0, "free": 1, "music": 2, "coverage": 3, "national": 4, "team": 5, "other": 6}
+TIER_ORDER = {"paid": 0, "free": 1, "section": 2, "music": 2, "coverage": 3, "national": 4, "team": 5, "other": 6}
 
 
 def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
@@ -779,7 +788,8 @@ def load_shown() -> dict[str, str]:
 
 
 def save_shown(shown: dict[str, str], d: dict, today: str) -> None:
-    for x in d["national"] + d["interests_top"] + d["paid"] + [y for g in d["groups"] for y in g["items"]]:
+    for x in (d["national"] + d["interests_top"] + d["paid"] + [y for g in d["groups"] for y in g["items"]]
+              + [y for g in d.get("daily") or [] for y in g["items"]] + [y for g in d.get("music") or [] for y in g["items"]]):
         shown[x["item"].link] = today
     cutoff = (datetime.fromisoformat(today) - timedelta(days=SHOWN_DAYS)).date().isoformat()
     keep = {k: v for k, v in shown.items() if v >= cutoff}
@@ -791,7 +801,7 @@ def save_shown(shown: dict[str, str], d: dict, today: str) -> None:
 SYSTEM = """You are the editor of a one-reader morning news page. You get a numbered list of new stories and the reader's interests, and you fill four parts of the page.
 
 Each story line is: id | outlet [tier] [markers] | headline | summary (if any)
-Tiers: [paid] = the reader's subscriptions. [free] = trusted free sources (AP, The Guardian, NPR and others the reader chose). [coverage] = major national outlets read mainly to measure how widely a story is reported. [music] = music critics and review sites (Fridays only). [team] = team news feeds. [other] = outlets found by web search.
+Tiers: [paid] = the reader's subscriptions. [free] = trusted free sources (AP, The Guardian, NPR and others the reader chose). [coverage] = major national outlets read mainly to measure how widely a story is reported. [music] = music critics and review sites (Fridays only). [section] = specialist outlets for the reader's daily sections. [team] = team news feeds. [other] = outlets found by web search.
 Marker [TOP #n, k outlets] (only present on some days) = Google News US top stories: n is its rank (1 = biggest) and k is how many outlets it groups under that story.
 
 Fill these parts, in this order, never using the same story twice:
@@ -804,7 +814,7 @@ Fill these parts, in this order, never using the same story twice:
 
 4. "interests": a roundup grouped by interest, up to {int_n} stories in total, at most 3 per interest, most important groups first. Prefer [free], [other], [team] and [coverage] sources; new outlets are welcome because the reader uses this to discover good free sources. Use the reader's interest names as group titles, and "Soccer" for team news (up to 2 per team; real news only: results, injuries, transfers, coaching, previews; no betting tips). Use [paid] items here only when nothing else covers something important.
 
-{music_part}
+{sections_part}{music_part}
 Rules:
 - Only use ids from the list. Never invent stories, facts or links.
 - Match interests precisely; a story must actually be about the interest.
@@ -819,7 +829,12 @@ Return ONLY a JSON object:
  "interests_top": [{{"id": "...", "why": "...", "summary": "..."}}],
  "paid": [{{"id": "...", "why": "...", "summary": "..."}}],
  "interests": [{{"title": "...", "items": [{{"id": "...", "summary": "..."}}]}}],
- {music_json}"quiet": ["..."]}}"""
+ {sections_json}{music_json}"quiet": ["..."]}}"""
+
+SECTIONS_PART = """
+"daily": the reader's daily sections. For each one below, pick its biggest stories of the day, up to the number given, most important first, from any tier (prefer [section] and [free] items, and the most widely covered events). Don't reuse stories from other parts. Use the section's title exactly.
+{sections}
+"""
 
 MUSIC_PART = """
 5. "music": it's Friday, so add a New Music roundup: reviews of NEW albums and EPs (out this week or very recently) in these genres: {genres}. Up to {per} per genre, grouped by genre, using the genre names as titles. Only actual reviews or substantial write-ups of a specific new record, not tour dates, singles, news or lists. Prefer [music] sources (music critics and review sites), then any others. Add "artist_album": "Artist – Album title" when the headline makes it clear.
@@ -876,9 +891,14 @@ def choose(items: list[Item], cfg: dict, music: bool = False) -> dict:
                                    per=int(m.get("per_genre") or 3)) if music else ""
     music_json = ('"music": [{{"title": "Punk", "items": [{{"id": "...", "artist_album": "...", '
                   '"summary": "..."}}]}}],\n ').replace("{{", "{").replace("}}", "}") if music else ""
+    secs = cfg.get("daily_sections") or []
+    sections_part = SECTIONS_PART.format(sections="\n".join(
+        f'- "{x["title"]}" (up to {int(x.get("count") or 3)}): {x.get("guidance", "").strip()}' for x in secs)) if secs else ""
+    sections_json = '"daily": [{"title": "...", "items": [{"id": "...", "summary": "..."}]}],\n ' if secs else ""
     system = SYSTEM.format(paid_n=cfg["paid_per_source"], paid_names=paid_names,
                            int_n=cfg["interests_roundup_size"], music_part=music_part,
-                           music_json=music_json)
+                           music_json=music_json, sections_part=sections_part,
+                           sections_json=sections_json)
     user = describe_reader(cfg) + "\n\nToday's stories:\n" + describe_items(items)
     last_err = None
     for attempt in range(3):
@@ -953,6 +973,12 @@ def resolve(plan: dict, items: list[Item], cfg: dict | None = None) -> dict:
 
     national = many(plan.get("national"), 3)
     interests_top = many(plan.get("interests_top"), 3)
+    daily = []
+    for g in plan.get("daily") or []:
+        if isinstance(g, dict):
+            picked = many(g.get("items"), 6)
+            if picked:
+                daily.append({"title": str(g.get("title", ""))[:40], "items": picked})
     paid = many(plan.get("paid"), 60, only_tier="paid")
     groups = []
     for g in plan.get("interests") or []:
@@ -975,7 +1001,7 @@ def resolve(plan: dict, items: list[Item], cfg: dict | None = None) -> dict:
     paid_groups = group_paid(paid, items, cfg, used) if cfg else [{"title": "", "home": "", "items": paid}]
     return {"national": national, "interests_top": interests_top,
             "paid": [x for g in paid_groups for x in g["items"]], "paid_groups": paid_groups,
-            "groups": groups, "music": music, "quiet": quiet}
+            "groups": groups, "daily": daily, "music": music, "quiet": quiet}
 
 
 # ── The page ───────────────────────────────────────────────────
@@ -1169,6 +1195,9 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
         inner.append(f'<p class="note">Quiet today: {esc(", ".join(d["quiet"]))}.</p>')
     parts.append('<section class="roundup"><h2 class="big">Your interests</h2>' + "".join(inner) + "</section>")
 
+    for g in d.get("daily") or []:
+        parts.append(f'<section class="roundup"><h2 class="big">{esc(g["title"])}</h2>'
+                     + "".join(story_html(x, photo=(i == 0)) for i, x in enumerate(g["items"])) + "</section>")
     if d.get("music"):
         inner = []
         for g in d["music"]:

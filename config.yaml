@@ -84,6 +84,34 @@ columns:
       - https://www.theatlantic.com/feed/all/
     show: 3
 
+# ── Daily sections ────────────────────────────────────────────
+# Sections that appear every day with that topic's biggest stories,
+# separate from your interests. Each has its own sources and searches.
+daily_sections:
+  - title: Animals
+    count: 3
+    guidance: >
+      The biggest animal news of the day: wildlife and conservation,
+      new discoveries about animal behavior, zoos and aquariums, pets,
+      and memorable animal stories that are being widely reported.
+      Real news, not listicles, ads or recycled viral clips.
+    lookback_days: 2
+    sources:
+      - name: The Guardian
+        feeds:
+          - https://content.guardianapis.com/search?tag=world/animals&order-by=newest
+      - name: Mongabay
+        feeds: [https://news.mongabay.com/feed/]
+      - name: Phys.org
+        feeds: [https://phys.org/rss-feed/biology-news/plants-animals/]
+      - name: Smithsonian Magazine
+        feeds: [https://www.smithsonianmag.com/rss/science-nature/]
+      - name: New Scientist
+        feeds: [https://www.newscientist.com/subject/life/feed/]
+      - name: BBC News
+        feeds: [https://feeds.bbci.co.uk/news/science_and_environment/rss.xml]
+    searches: [animals, wildlife]
+
 # ── New Music Friday ──────────────────────────────────────────
 # Once a week, a roundup of reviews of new records in these genres,
 # from music critics plus whatever the web search turns up.
