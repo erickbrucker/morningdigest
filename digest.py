@@ -528,6 +528,8 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
     return out
 
 
+COLUMN_NEW_DAYS = 3
+
 # ── Columns (every piece by a writer you follow) ───────────────
 
 def fetch_columns(cfg: dict) -> list[dict]:
@@ -1105,7 +1107,7 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
             rows.append(f'<li><h4>{ext_link(it.link, it.title)}</h4>'
                         f'<div class="meta"><span>{esc(date_txt)}</span>{new}</div></li>')
         if not rows:
-            rows.append(f'<li class="note">Nothing from {esc(col["title"])} could be loaded today.</li>')
+            continue  # nothing new from this writer today
         src = f' <span class="colsrc">in {esc(col["source"])}</span>' if col["source"] else ""
         parts.append(f'<section class="column"><h2 class="big">{esc(col["title"])}{src}</h2>'
                      f'<ul>{"".join(rows)}</ul></section>')
@@ -1271,6 +1273,13 @@ def main() -> int:
     shown = load_shown()
     for it in items:
         it.shown_before = it.link in shown
+    # Columns appear only when the writer has something new: published in the
+    # last few days and not on an earlier page.
+    new_since = datetime.now(timezone.utc) - timedelta(days=COLUMN_NEW_DAYS)
+    for col in columns:
+        col["items"] = [dict(x, new=True) for x in col["items"]
+                        if x["item"].published and x["item"].published >= new_since
+                        and x["item"].link not in shown]
     tiers = {t: sum(it.tier == t for it in items) for t in ("paid", "free", "coverage", "team", "other")}
     print(f"Fetched {len(items)} new stories from {sum(r.ok for r in results)} feeds: {tiers}, "
           f"{sum(1 for it in items if it.national_rank)} national top stories.")
@@ -1284,6 +1293,9 @@ def main() -> int:
     history = fetch_history(cfg, now_local.date())
     page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics, history)
     write_site("index.html", page)
+    for col in columns:
+        for x in col["items"]:
+            shown[x["item"].link] = now_local.date().isoformat()
     save_shown(shown, digest, now_local.date().isoformat())
     # Lets the morning schedule's backup runs see that today's issue is out.
     write_site("status.json", json.dumps({"date": now_local.date().isoformat(),

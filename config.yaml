@@ -72,7 +72,8 @@ teams:
 
 # ── Columns ───────────────────────────────────────────────────
 # Writers whose every piece you want, in a box of their own near the
-# top of the page. Shows their latest few, marking new ones.
+# top of the page. The box appears only on days they have something
+# new (published in the last few days and not shown before).
 #   authors: their byline, for picking their pieces out of a feed
 columns:
   - title: Alexandra Petri
