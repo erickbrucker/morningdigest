@@ -101,16 +101,8 @@ music_roundup:
       feeds: [https://daily.bandcamp.com/feed]
     - name: BrooklynVegan
       feeds: [https://www.brooklynvegan.com/feed/]
-    - name: Punknews.org
-      feeds: [https://www.punknews.org/backend.xml, https://www.punknews.org/rss.xml]
     - name: Dying Scene
       feeds: [https://dyingscene.com/feed/]
-    - name: New Noise Magazine
-      feeds: [https://newnoisemagazine.com/feed/]
-    - name: Passion of the Weiss
-      feeds: [https://www.passionweiss.com/feed/]
-    - name: HipHopDX
-      feeds: [https://hiphopdx.com/rss/news.xml, https://hiphopdx.com/feed]
     - name: No Depression
       feeds: [https://www.nodepression.com/feed/]
     - name: Aquarium Drunkard
