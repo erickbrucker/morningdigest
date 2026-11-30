@@ -83,6 +83,17 @@ columns:
       - https://www.theatlantic.com/feed/all/
     show: 3
 
+# ── On this day ───────────────────────────────────────────────
+# Near the bottom of the page: the Times's front page from this date
+# (its Learning Network posts one daily) and a few anniversaries from
+# Wikipedia's "On this day", spread across the centuries.
+history:
+  nyt_feeds:
+    - https://rss.nytimes.com/services/xml/rss/nyt/Learning.xml
+    - https://www.nytimes.com/svc/collections/v1/publish/https://www.nytimes.com/section/learning/rss.xml
+  nyt_title_words: [from the front page]
+  wikipedia_events: 3
+
 # ── Funny pages ───────────────────────────────────────────────
 # The latest from each comic. show_image puts the strip itself on the
 # page; only use it for comics whose license allows that (xkcd does,

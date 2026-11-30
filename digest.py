@@ -555,6 +555,81 @@ def fetch_columns(cfg: dict) -> list[dict]:
     return out
 
 
+# ── On this day ────────────────────────────────────────────────
+
+WIKI_ONTHISDAY = "https://api.wikimedia.org/feed/v1/wikipedia/en/onthisday/selected/{m:02d}/{d:02d}"
+
+
+def fetch_history(cfg: dict, today) -> dict:
+    """The Times's "From the Front Page" for today's date, plus a few of
+    Wikipedia's selected events for this date, spread across the centuries."""
+    h = cfg.get("history") or {}
+    out = {"nyt": None, "events": [], "ok": False}
+    if not h:
+        return out
+    # The Times: its Learning Network publishes a front page from this date each day.
+    since = datetime.now(timezone.utc) - timedelta(days=3)
+    words = [w.lower() for w in (h.get("nyt_title_words") or ["from the front page"])]
+    best = None
+    for url in h.get("nyt_feeds") or []:
+        r = fetch_feed(Feed(url=url, source="The New York Times", tier="paid"), since)
+        if not r.ok:
+            print(f"History feed failed (NYT): {r.status} — {url}")
+            continue
+        for it in r.items:
+            if any(w in it.title.lower() for w in words) or "/learning/from-the-front-page" in it.link:
+                if best is None or (it.published or since) > (best.published or since):
+                    best = it
+    out["nyt"] = best
+    # Wikipedia: selected anniversaries.
+    try:
+        r = requests.get(WIKI_ONTHISDAY.format(m=today.month, d=today.day), timeout=20,
+                         headers={"User-Agent": USER_AGENT + " (personal news digest)"})
+        r.raise_for_status()
+        selected = [e for e in (r.json().get("selected") or []) if e.get("year") and e.get("text")]
+    except (requests.RequestException, ValueError) as ex:
+        print(f"History lookup failed (Wikipedia): {ex}")
+        selected = []
+    # Skip the year the Times front page already covers, to avoid repeating it.
+    nyt_years = set(re.findall(r"\b(1[5-9]\d\d|20\d\d)\b", best.title)) if best else set()
+    selected = [e for e in selected if str(e["year"]) not in nyt_years]
+    selected.sort(key=lambda e: int(e["year"]))
+    n = int(h.get("wikipedia_events") or 3)
+    if len(selected) > n:
+        step = (len(selected) - 1) / (n - 1) if n > 1 else 0
+        selected = [selected[round(i * step)] for i in range(n)]
+    for e in selected:
+        page = (e.get("pages") or [{}])[0]
+        link = (((page.get("content_urls") or {}).get("desktop") or {}).get("page")) or ""
+        out["events"].append({"year": int(e["year"]), "text": clean(e["text"], 300), "link": https_only(link)})
+    out["ok"] = bool(out["nyt"] or out["events"])
+    return out
+
+
+def history_html(h: dict, today) -> str:
+    if not h or not h.get("ok"):
+        return ""
+    date = today.strftime("%B ") + str(today.day)
+    inner = []
+    it = h.get("nyt")
+    if it:
+        img = ""
+        if it.image:
+            img = (f'<a class="photo" href="{safe_url(it.link)}" target="_blank" rel="noopener noreferrer" tabindex="-1">'
+                   f'<img src="{safe_url(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" '
+                   'onerror="this.parentNode.remove()"></a>')
+        inner.append(f'<article class="story">{img}<h4>{ext_link(it.link, it.title)}</h4>'
+                     f'<div class="meta">{ext_link(it.link, "The New York Times →")}</div></article>')
+    if h.get("events"):
+        rows = "".join(
+            f'<li><span class="year">{e["year"]}</span><span>'
+            + (ext_link(e["link"], e["text"]) if e["link"] else esc(e["text"]))
+            + "</span></li>" for e in h["events"])
+        inner.append(f'<ul class="otd">{rows}</ul>'
+                     '<p class="note">From Wikipedia\'s “On this day,” CC BY-SA.</p>')
+    return f'<section class="roundup"><h2 class="big">On this day: {esc(date)}</h2>{"".join(inner)}</section>'
+
+
 # ── Funny pages ────────────────────────────────────────────────
 
 IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.I)
@@ -903,6 +978,11 @@ h2+.story,h3+.story,.scores+.story{border-top:0}
 .strip{display:block;background:#fff;padding:8px;border-radius:3px;max-width:740px}
 .strip img{max-width:100%;height:auto;display:block;margin:0 auto}
 .strip.preview{max-width:360px;padding:0;background:none}
+.otd{list-style:none;margin:6px 0 0;padding:0}
+.otd li{display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:10px;padding:9px 0;border-top:1px solid var(--hair);font-size:15px}
+.otd li:first-child{border-top:0}
+.otd .year{font:700 18px/1.2 "Newsreader",Georgia,serif}
+.otd a{text-decoration:none}.otd a:hover{text-decoration:underline}
 .caption{font-size:14px;color:var(--soft);font-style:italic;max-width:740px;margin:8px 0 0}
 .story h4 a{text-decoration:none}.story h4 a:hover{text-decoration:underline}
 .story p{margin:0 0 6px;font-size:15px}
@@ -1003,7 +1083,7 @@ def issue_label(cfg: dict, now_local: datetime) -> str:
 
 def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
                 scores: list[dict], columns: list[dict] | None = None,
-                comics: list[dict] | None = None) -> str:
+                comics: list[dict] | None = None, history: dict | None = None) -> str:
     date = now_local.strftime("%A, %B ") + str(now_local.day) + now_local.strftime(", %Y")
     count = (len(d["national"]) + len(d["interests_top"]) + len(d["paid"])
              + sum(len(g["items"]) for g in d["groups"]))
@@ -1046,6 +1126,7 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
         inner.append(f'<p class="note">Quiet today: {esc(", ".join(d["quiet"]))}.</p>')
     parts.append('<section class="roundup"><h2 class="big">Your interests</h2>' + "".join(inner) + "</section>")
 
+    parts.append(history_html(history or {}, now_local.date()))
     parts.append(comics_html(comics or [], cfg))
     paid_sources = [s for s in cfg["sources"] if s["type"] == "paid"]
     links = "".join(ext_link(s.get("home") or (s.get("feeds") or ["#"])[0], s["name"]) for s in paid_sources)
@@ -1131,6 +1212,9 @@ def run_check(cfg: dict, dry_run: bool) -> int:
               + ("" if r.ok else f"  ({r.status})"))
         rows.append(f"<tr><td>{'✅' if r.ok else '❌'} {esc(state)}</td><td>{esc(r.feed.source)}</td>"
                     f"<td>{len(r.items)}</td><td>{esc(newest)}</td><td style='word-break:break-all'>{esc(r.feed.url)}</td></tr>")
+    h = fetch_history(cfg, datetime.now(ZoneInfo(cfg["timezone"])).date())
+    print(f"HISTORY NYT: {h['nyt'].title if h['nyt'] else 'not found'} | Wikipedia: {len(h['events'])} events"
+          + "".join(f" | {e['year']}: {e['text'][:60]}" for e in h["events"]))
     for c in fetch_comics(cfg):
         print(f"COMIC {c['name']}: {'OK' if c['ok'] else 'FAILED'} | {c['title']} | image: {bool(c['image'])}")
     for col in fetch_columns(cfg):
@@ -1193,7 +1277,8 @@ def main() -> int:
     digest = resolve(choose(items, cfg), items, cfg)
     scores = scoreboard(cfg, now_local.tzinfo)
     comics = fetch_comics(cfg)
-    page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics)
+    history = fetch_history(cfg, now_local.date())
+    page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics, history)
     write_site("index.html", page)
     save_shown(shown, digest, now_local.date().isoformat())
     # Lets the morning schedule's backup runs see that today's issue is out.
