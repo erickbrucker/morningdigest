@@ -120,3 +120,13 @@ jobs:
 
       - name: Send notification
         run: python digest.py --notify
+
+      - name: Tell me if it failed
+        if: failure()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -n "$NTFY_TOPIC" ]; then
+            curl -fsS -H "Title: The paper didn't print" -H "Tags: warning" -H "Click: $RUN_URL" \
+              -d "Today's run failed. Tap for details, or ask Claude to look into it." "https://ntfy.sh/$NTFY_TOPIC"
+          fi

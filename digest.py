@@ -878,6 +878,15 @@ def extract_json(text: str) -> dict:
     return json.loads(text[start : end + 1])
 
 
+def trim_items(items: list[Item], limit: int) -> list[Item]:
+    """Keep the most useful stories: subscriptions, trusted free sources, national
+    top stories and section/music/team items first; coverage and web finds last."""
+    order = {"paid": 0, "free": 1, "section": 1, "music": 1, "team": 2, "national": 2, "other": 3, "coverage": 4}
+    ranked = sorted(items, key=lambda it: (0 if it.national_rank else 1, order.get(it.tier, 5)))
+    keep = set(id(it) for it in ranked[:limit])
+    return [it for it in items if id(it) in keep]
+
+
 def choose(items: list[Item], cfg: dict, music: bool = False) -> dict:
     import anthropic
 
@@ -899,14 +908,27 @@ def choose(items: list[Item], cfg: dict, music: bool = False) -> dict:
                            int_n=cfg["interests_roundup_size"], music_part=music_part,
                            music_json=music_json, sections_part=sections_part,
                            sections_json=sections_json)
-    user = describe_reader(cfg) + "\n\nToday's stories:\n" + describe_items(items)
     last_err = None
     for attempt in range(3):
+        # If an attempt fails, the next one sends a shorter list (dropping the
+        # least important stories), which also gets around a single odd item.
+        keep = items if attempt == 0 else trim_items(items, 380 if attempt == 1 else 260)
+        user = describe_reader(cfg) + "\n\nToday's stories:\n" + describe_items(keep)
         try:
-            msg = client.messages.create(model=model, max_tokens=8000, system=system,
+            msg = client.messages.create(model=model, max_tokens=12000, system=system,
                                          messages=[{"role": "user", "content": user}])
             text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
-            return extract_json(text)
+            usage = getattr(msg, "usage", None)
+            print(f"Claude attempt {attempt + 1}: {len(keep)} stories, stop_reason={msg.stop_reason}, "
+                  f"blocks={[getattr(b, 'type', '?') for b in msg.content]}, "
+                  f"tokens in/out={getattr(usage, 'input_tokens', '?')}/{getattr(usage, 'output_tokens', '?')}")
+            if not text.strip():
+                raise ValueError(f"empty reply (stop_reason={msg.stop_reason})")
+            try:
+                return extract_json(text)
+            except ValueError:
+                print("Reply began: " + text[:300].replace("\n", " "))
+                raise
         except anthropic.APIStatusError as ex:
             if ex.status_code < 500 and ex.status_code != 429:
                 raise SystemExit(f"Claude API refused the request: {ex.message}")
