@@ -178,9 +178,6 @@ comics:
   - name: Dinosaur Comics
     home: https://www.qwantz.com
     feed: https://www.qwantz.com/rssfeed.php
-  - name: Poorly Drawn Lines
-    home: https://poorlydrawnlines.com
-    feed: https://poorlydrawnlines.com/feed/
   - name: Existential Comics
     home: https://existentialcomics.com
     feed: https://existentialcomics.com/rss.xml
