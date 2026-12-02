@@ -915,7 +915,7 @@ def choose(items: list[Item], cfg: dict, music: bool = False) -> dict:
         keep = items if attempt == 0 else trim_items(items, 380 if attempt == 1 else 260)
         user = describe_reader(cfg) + "\n\nToday's stories:\n" + describe_items(keep)
         try:
-            msg = client.messages.create(model=model, max_tokens=12000, system=system,
+            msg = client.messages.create(model=model, max_tokens=24000, system=system,
                                          messages=[{"role": "user", "content": user}])
             text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
             usage = getattr(msg, "usage", None)
