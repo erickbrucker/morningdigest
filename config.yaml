@@ -175,9 +175,6 @@ comics:
   - name: Saturday Morning Breakfast Cereal
     home: https://www.smbc-comics.com
     feed: https://www.smbc-comics.com/comic/rss
-  - name: Dinosaur Comics
-    home: https://www.qwantz.com
-    feed: https://www.qwantz.com/rssfeed.php
   - name: Existential Comics
     home: https://existentialcomics.com
     feed: https://existentialcomics.com/rss.xml
