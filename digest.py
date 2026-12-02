@@ -720,10 +720,14 @@ def fetch_guardian_comic(c: dict, entry: dict, fresh_after: datetime) -> dict:
     tries = [{"tag": t} for t in (g.get("tags") or [])]
     if g.get("byline"):
         tries.append({"q": f'"{g["byline"]}"', "section": g.get("section", "")})
+    byline = str(g.get("byline", "")).lower()
+    best, best_when = None, None
+    # Check every lookup and keep the newest match: a single lookup can miss
+    # recent cartoons (they're sometimes filed without a byline or tag).
     for params in tries:
         params = {k: v for k, v in params.items() if v}
-        params.update({"api-key": key, "order-by": "newest", "page-size": 20,
-                       "show-fields": "thumbnail,byline"})
+        params.update({"api-key": key, "order-by": "newest", "page-size": 30,
+                       "show-fields": "thumbnail,byline", "show-tags": "contributor"})
         try:
             r = requests.get(f"{GUARDIAN_API}/search", params=params, timeout=20,
                              headers={"User-Agent": USER_AGENT})
@@ -732,19 +736,26 @@ def fetch_guardian_comic(c: dict, entry: dict, fresh_after: datetime) -> dict:
         except (requests.RequestException, ValueError) as ex:
             print(f"Comic lookup failed ({c['name']}, {params.get('tag') or params.get('q')}): {ex}")
             continue
-        byline = str(g.get("byline", "")).lower()
         for res in results:
             fields = res.get("fields") or {}
-            if byline and byline not in str(fields.get("byline", "")).lower():
+            names = " ".join([str(fields.get("byline", "")), str(res.get("webTitle", ""))]
+                             + [str(t.get("webTitle", "")) for t in (res.get("tags") or [])]).lower()
+            if byline and byline not in names:
                 continue
             try:
                 when = datetime.fromisoformat(res["webPublicationDate"].replace("Z", "+00:00"))
             except (KeyError, ValueError):
-                when = None
-            entry.update(ok=True, title=clean(res.get("webTitle", ""), 160), link=res.get("webUrl", ""),
-                         new=bool(when and when >= fresh_after), preview=bool(c.get("preview")),
-                         image=https_only(fields.get("thumbnail", "")) if c.get("preview") else "")
-            return entry
+                continue
+            if best_when is None or when > best_when:
+                best, best_when = res, when
+        time.sleep(1.1)  # the free key allows about one request a second
+    if best:
+        fields = best.get("fields") or {}
+        print(f"Comic ({c['name']}): {best.get('webTitle')} ({best_when:%Y-%m-%d})")
+        entry.update(ok=True, title=clean(best.get("webTitle", ""), 160), link=best.get("webUrl", ""),
+                     new=best_when >= fresh_after, preview=bool(c.get("preview")),
+                     image=https_only(fields.get("thumbnail", "")) if c.get("preview") else "")
+        return entry
     print(f"Comic not found ({c['name']})")
     return entry
 
