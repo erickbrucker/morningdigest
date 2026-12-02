@@ -760,6 +760,32 @@ def fetch_guardian_comic(c: dict, entry: dict, fresh_after: datetime) -> dict:
     return entry
 
 
+def guardian_probe() -> None:
+    """Temporary: print what The Guardian's API returns for Tom Gauld, to find his
+    current cartoons."""
+    key = os.environ.get("GUARDIAN_API_KEY", "")
+    if not key:
+        return
+    probes = [{"tag": "profile/tomgauld"}, {"tag": "profile/tom-gauld"},
+              {"tag": "books/series/tom-gauld-s-cartoon"}, {"tag": "books/series/tom-gauld-cartoon"},
+              {"q": "Gauld"}, {"q": "Tom Gauld cartoon", "from-date": "2026-06-01"},
+              {"tag": "type/picture", "section": "books"}, {"tag": "tone/cartoons", "section": "books"}]
+    for p in probes:
+        params = dict(p, **{"api-key": key, "order-by": "newest", "page-size": 5,
+                             "show-fields": "byline", "show-tags": "contributor,series,type"})
+        try:
+            r = requests.get(f"{GUARDIAN_API}/search", params=params, timeout=20)
+            data = r.json().get("response") or {}
+            print(f"PROBE {p}: status={r.status_code} total={data.get('total')}")
+            for res in (data.get("results") or [])[:5]:
+                tags = ",".join(t.get("id", "") for t in res.get("tags") or [])
+                print(f"PROBE   {res.get('webPublicationDate', '')[:10]} [{res.get('type')}] {res.get('webTitle', '')[:70]}"
+                      f" | byline={(res.get('fields') or {}).get('byline', '')} | tags={tags[:160]}")
+        except Exception as ex:
+            print(f"PROBE {p}: failed {ex}")
+        time.sleep(1.1)
+
+
 def comics_html(comics: list[dict], cfg: dict) -> str:
     if not comics and not cfg.get("funny_pages_links"):
         return ""
@@ -1328,6 +1354,7 @@ def run_check(cfg: dict, dry_run: bool) -> int:
     h = fetch_history(cfg, datetime.now(ZoneInfo(cfg["timezone"])).date())
     print(f"HISTORY NYT: {h['nyt'].title if h['nyt'] else 'not found'} | Wikipedia: {len(h['events'])} events"
           + "".join(f" | {e['year']}: {e['text'][:60]}" for e in h["events"]))
+    guardian_probe()
     for c in fetch_comics(cfg):
         print(f"COMIC {c['name']}: {'OK' if c['ok'] else 'FAILED'} | {c['title']} | image: {bool(c['image'])}")
     for col in fetch_columns(cfg):
