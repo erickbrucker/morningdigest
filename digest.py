@@ -926,8 +926,10 @@ def choose(items: list[Item], cfg: dict, music: bool = False) -> dict:
         keep = items if attempt == 0 else trim_items(items, 380 if attempt == 1 else 260)
         user = describe_reader(cfg) + "\n\nToday's stories:\n" + describe_items(keep)
         try:
-            msg = client.messages.create(model=model, max_tokens=24000, system=system,
-                                         messages=[{"role": "user", "content": user}])
+            # Streamed, because the SDK refuses long non-streamed requests.
+            with client.messages.stream(model=model, max_tokens=24000, system=system,
+                                        messages=[{"role": "user", "content": user}]) as stream:
+                msg = stream.get_final_message()
             text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
             usage = getattr(msg, "usage", None)
             print(f"Claude attempt {attempt + 1}: {len(keep)} stories, stop_reason={msg.stop_reason}, "
