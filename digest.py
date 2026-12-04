@@ -686,6 +686,12 @@ def fetch_comics(cfg: dict) -> list[dict]:
             print(f"Comic failed ({c['name']}): {ex}")
             out.append(entry)
             continue
+        # Only the comic's own posts: skips things like store announcements that
+        # link elsewhere (xkcd's feed once led with a post linking to its store).
+        home_host = urlparse(c.get("home", "")).netloc.lower().removeprefix("www.")
+        if home_host:
+            entries = [x for x in entries
+                       if urlparse(x.get("link", "")).netloc.lower().removeprefix("www.") == home_host]
         if entries and c.get("random_days"):
             # A random pick from the last N days, the same one all day long.
             cutoff = datetime.now(timezone.utc) - timedelta(days=float(c["random_days"]))
