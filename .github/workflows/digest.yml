@@ -65,7 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write   # to save each issue on the "archive" branch
       pages: write
       id-token: write
     environment:
@@ -77,6 +77,11 @@ jobs:
       PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
     steps:
       - uses: actions/checkout@v4
+      - name: Get the archive of past issues
+        uses: actions/checkout@v4
+        with:
+          ref: archive
+          path: archive
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -96,11 +101,27 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+          ARCHIVE_DIR: archive
         run: python digest.py
+
+      - name: Save today's issue to the archive
+        if: github.event_name == 'schedule' || inputs.mode == 'digest'
+        working-directory: archive
+        run: |
+          git config user.name "Lenny Times-Dispatch"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -q -m "Issue for $(TZ=America/Chicago date +%F)"
+          git push -q origin HEAD:archive || (git pull -q --rebase origin archive && git push -q origin HEAD:archive)
 
       - name: Feed check
         if: inputs.mode == 'feed-check'
         run: python digest.py --check
+
+      - name: Add past issues to the site
+        run: |
+          mkdir -p site/issues
+          cp -r archive/issues/. site/issues/ 2>/dev/null || true
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v5

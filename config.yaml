@@ -46,6 +46,8 @@ interests:
   - name: Copyediting, usage and editing
     query: copyediting OR "copy editor" OR "style guide" OR grammar usage
   - name: Marathon training
+  - name: Bob Dylan
+  - name: Robert Caro
   - name: Richmond, Virginia
     query: Richmond Virginia OR "Richmond, Va." OR RVA
 
@@ -82,6 +84,14 @@ columns:
     feeds:
       - https://www.theatlantic.com/feed/author/alexandra-petri/
       - https://www.theatlantic.com/feed/all/
+    show: 3
+  - title: Caro watch
+    subtitle: The Years of Lyndon Johnson, Vol. 5
+    source: Robert Caro
+    title_words: [caro]
+    feeds:
+      - https://news.google.com/rss/search?q=%22Robert+Caro%22+Johnson+when:7d&hl=en-US&gl=US&ceid=US:en
+      - https://content.guardianapis.com/search?q=%22Robert%20Caro%22&order-by=newest
     show: 3
 
 # ── Daily sections ────────────────────────────────────────────
@@ -141,6 +151,8 @@ music_roundup:
       feeds: [https://spectrumculture.com/feed/]
     - name: Glide Magazine
       feeds: [https://glidemagazine.com/feed/]
+    - name: AnyDecentMusic
+      feeds: [https://www.anydecentmusic.com/rss.xml, http://www.anydecentmusic.com/rss/new.xml]
     - name: Dying Scene
       feeds: [https://dyingscene.com/feed/]
     - name: No Depression

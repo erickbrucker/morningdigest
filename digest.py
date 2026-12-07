@@ -52,7 +52,10 @@ USER_AGENT = "Mozilla/5.0 (compatible; MorningDigest/1.0; personal feed reader)"
 PER_FEED_CAP = 30
 PER_SEARCH_CAP = 12
 NATIONAL_CAP = 25
-MAX_ITEMS_TO_AI = 550
+MAX_ITEMS_TO_AI = 600
+# Most stories of each kind sent to Claude, so no one kind (e.g. Friday's music
+# reviews) crowds out the rest. Google's national top stories are always kept.
+TIER_CAPS = {"music": 120, "section": 90, "coverage": 160, "team": 40, "other": 80}
 GUARDIAN_API = "https://content.guardianapis.com"
 
 
@@ -523,6 +526,9 @@ def norm_title(t: str) -> str:
 TIER_ORDER = {"paid": 0, "free": 1, "section": 2, "music": 2, "coverage": 3, "national": 4, "team": 5, "other": 6}
 
 
+LAST_POOL: list[Item] = []
+
+
 def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
     index = outlet_index(cfg)
     # Name each Google result by its outlet, and give known outlets their tier.
@@ -547,7 +553,17 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
         seen_links.add(it.link)
         seen_titles.add(key_t)
         out.append(it)
-    out = out[:MAX_ITEMS_TO_AI]
+    LAST_POOL[:] = out
+    counts: dict[str, int] = {}
+    capped = []
+    for it in out:
+        cap = TIER_CAPS.get(it.tier)
+        if cap is not None and not it.national_rank:
+            if counts.get(it.tier, 0) >= cap:
+                continue
+            counts[it.tier] = counts.get(it.tier, 0) + 1
+        capped.append(it)
+    out = capped[:MAX_ITEMS_TO_AI]
     for i, it in enumerate(out, 1):
         it.id = f"s{i}"
     return out
@@ -564,8 +580,10 @@ def fetch_columns(cfg: dict) -> list[dict]:
     for c in cfg.get("columns") or []:
         pieces, status = [], "ok"
         for url in c.get("feeds") or []:
-            r = fetch_feed(Feed(url=url, source=c.get("source") or c["title"], tier="paid",
-                                only={"authors": c["authors"]} if c.get("authors") else None), long_ago)
+            only = ({"authors": c["authors"]} if c.get("authors")
+                    else {"title_words": c["title_words"]} if c.get("title_words") else None)
+            r = fetch_feed(Feed(url=url, source=c.get("source") or c["title"], tier="paid", only=only),
+                           long_ago)
             if not r.ok:
                 status = r.status
                 print(f"Column feed failed ({c['title']}): {r.status} — {url}")
@@ -576,7 +594,8 @@ def fetch_columns(cfg: dict) -> list[dict]:
                 seen.add(it.link)
                 unique.append(it)
         show = unique[: int(c.get("show") or 3)]
-        out.append({"title": c["title"], "source": c.get("source", ""), "status": status,
+        out.append({"title": c["title"], "source": c.get("source", ""), "subtitle": c.get("subtitle", ""),
+                    "status": status,
                     "items": [{"item": it, "new": bool(it.published and it.published >= fresh_after)}
                               for it in show]})
     return out
@@ -854,7 +873,7 @@ SECTIONS_PART = """
 """
 
 MUSIC_PART = """
-5. "music": it's Friday, so add a New Music roundup: reviews of NEW albums and EPs (out this week or very recently) in these genres: {genres}. Up to {per} per genre, grouped by genre, using the genre names as titles. Only actual reviews or substantial write-ups of a specific new record, not tour dates, singles, news or lists. Prefer [music] sources (music critics and review sites), then any others. Add "artist_album": "Artist – Album title" when the headline makes it clear.
+5. "music": it's Friday, so add a New Music roundup: reviews of NEW albums and EPs (out this week or very recently) in these genres: {genres}. Up to {per} per genre, grouped by genre, using the genre names as titles. Only actual reviews or substantial write-ups of a specific new record, not tour dates, singles, news or lists. Prefer [music] sources (music critics and review sites), then any others. Use a range of critics: no more than 2 reviews from the same outlet in the whole roundup. Add "artist_album": "Artist – Album title" when the headline makes it clear.
 """
 
 
@@ -1061,6 +1080,9 @@ header{padding:18px 0 8px;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:f
 h1{font:700 clamp(34px,6vw,54px)/1 "Newsreader",Georgia,serif;margin:0;letter-spacing:-.01em}
 .mast{padding-top:6px}
 .issue{font:700 16px/1.2 "Newsreader",Georgia,serif;font-variant:small-caps;letter-spacing:.05em;color:var(--ink);text-align:right;padding:8px 0 0;border-top:1px solid var(--ink)}
+.date a.past{color:var(--acc);font-weight:600;text-decoration:none}
+.issues{list-style:none;margin:10px 0;padding:0}.issues li{padding:10px 0;border-top:1px solid var(--hair);display:flex;gap:14px;flex-wrap:wrap;align-items:baseline}
+.issues a{font:700 19px "Newsreader",Georgia,serif;text-decoration:none}.issues span{color:var(--soft);font-size:14px}
 .date{color:var(--soft);font-size:14px;border-top:1px solid var(--ink);border-bottom:4px double var(--ink);padding:7px 0 9px}.date b{color:var(--ink)}
 @media(max-width:600px){header{flex-direction:column-reverse;gap:8px}.issue{border-top:0;padding:0;text-align:left}}
 .top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 36px;padding:8px 0 18px;border-bottom:1px solid var(--ink)}
@@ -1212,7 +1234,10 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
                         f'<div class="meta"><span>{esc(date_txt)}</span>{new}</div></li>')
         if not rows:
             continue  # nothing new from this writer today
-        src = f' <span class="colsrc">in {esc(col["source"])}</span>' if col["source"] else ""
+        if col.get("subtitle"):
+            src = f' <span class="colsrc">{esc(col["subtitle"])}</span>'
+        else:
+            src = f' <span class="colsrc">in {esc(col["source"])}</span>' if col["source"] else ""
         parts.append(f'<section class="column"><h2 class="big">{esc(col["title"])}{src}</h2>'
                      f'<ul>{"".join(rows)}</ul></section>')
     if d["paid"]:
@@ -1257,7 +1282,8 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
     foot += ('<p class="note">Picked and summarized by Claude from your feeds. “New source” marks outlets '
              "that aren't on your list yet.</p></section>")
     parts.append(foot)
-    date_line = f"<b>{esc(date)}</b> · {count} stories picked from {n_items} new"
+    date_line = (f"<b>{esc(date)}</b> · {count} stories picked from {n_items} new"
+                 ' · <a class="past" href="issues/">Past issues</a>')
     return page_shell(cfg["title"], date_line, "\n".join(parts), issue_label(cfg, now_local))
 
 
@@ -1278,6 +1304,48 @@ def write_site(name: str, content: str) -> Path:
     path = SITE / name
     path.write_text(content, encoding="utf-8")
     return path
+
+
+# ── Archive of past issues (kept on the repo's "archive" branch) ──
+
+def archive_dir() -> Path | None:
+    d = os.environ.get("ARCHIVE_DIR")
+    return (HERE / d) if d else None
+
+
+def archive_issue(page: str, cfg: dict, now_local: datetime, pool: list[Item]) -> None:
+    """Save today's page and today's full story pool, and rebuild the list of issues."""
+    root = archive_dir()
+    if not root:
+        return
+    day = now_local.date().isoformat()
+    issues = root / "issues"
+    issues.mkdir(parents=True, exist_ok=True)
+    # The saved copy lives one folder down, so point its links back up.
+    copy = page.replace('src="lenny.png"', 'src="../lenny.png"').replace('href="issues/"', 'href="./"')
+    (issues / f"{day}.html").write_text(copy, encoding="utf-8")
+    # Every story gathered today, for The 100 and anything else that looks back.
+    pooldir = root / "pool"
+    pooldir.mkdir(parents=True, exist_ok=True)
+    rows = [{"title": it.title, "source": it.source, "link": it.link, "tier": it.tier, "topic": it.topic,
+             "published": it.published.isoformat() if it.published else "",
+             "rank": it.national_rank, "coverage": it.coverage, "summary": it.summary[:240]}
+            for it in pool]
+    (pooldir / f"{day}.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    # The list of past issues, newest first.
+    days = sorted((f.stem for f in issues.glob("????-??-??.html")), reverse=True)
+    items = []
+    for d in days:
+        dt = datetime.fromisoformat(d)
+        label = issue_label(cfg, dt)
+        items.append(f'<li><a href="{esc(d)}.html">{esc(dt.strftime("%A, %B ") + str(dt.day) + dt.strftime(", %Y"))}</a>'
+                     f"<span>{esc(label)}</span></li>")
+    body = f'<section class="roundup"><h2 class="big">Past issues</h2><ul class="issues">{"".join(items)}</ul>' \
+           '<p class="note"><a href="../">Back to today\'s paper</a></p></section>'
+    index = page_shell(cfg["title"], "Every issue since the archive began", body)
+    index = index.replace('src="lenny.png"', 'src="../lenny.png"')
+    (issues / "index.html").write_text(index, encoding="utf-8")
+    print(f"Archived {day}: page and {len(rows)} stories; {len(days)} issues in the archive.")
 
 
 # ── Notifying ──────────────────────────────────────────────────
@@ -1396,7 +1464,8 @@ def main() -> int:
         col["items"] = [dict(x, new=True) for x in col["items"]
                         if x["item"].published and x["item"].published >= new_since
                         and x["item"].link not in shown]
-    tiers = {t: sum(it.tier == t for it in items) for t in ("paid", "free", "coverage", "team", "other")}
+    tiers = {t: sum(it.tier == t for it in items)
+             for t in ("paid", "free", "section", "music", "coverage", "team", "other")}
     print(f"Fetched {len(items)} new stories from {sum(r.ok for r in results)} feeds: {tiers}, "
           f"{sum(1 for it in items if it.national_rank)} national top stories.")
     if not items:
@@ -1409,6 +1478,7 @@ def main() -> int:
     history = fetch_history(cfg, now_local.date())
     page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics, history)
     write_site("index.html", page)
+    archive_issue(page, cfg, now_local, LAST_POOL)
     for col in columns:
         for x in col["items"]:
             shown[x["item"].link] = now_local.date().isoformat()
@@ -1416,6 +1486,9 @@ def main() -> int:
     # Lets the morning schedule's backup runs see that today's issue is out.
     write_site("status.json", json.dumps({"date": now_local.date().isoformat(),
                                           "built": now_local.isoformat(timespec="minutes")}))
+    print(f"Sections: daily={[(g['title'], len(g['items'])) for g in digest.get('daily') or []]}, "
+          f"music={[(g['title'], len(g['items'])) for g in digest.get('music') or []]}, "
+          f"columns={[(c['title'], len(c['items'])) for c in columns]}")
     print(f"Page built: {len(digest['national'])} national, {len(digest['interests_top'])} interests top, "
           f"{len(digest['paid'])} paid, {sum(len(g['items']) for g in digest['groups'])} interests; "
           f"{sum(1 for x in digest['national'] + digest['interests_top'] if x['photo'])} of 6 top stories have photos; "
