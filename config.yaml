@@ -381,13 +381,24 @@ sources:
     home: https://cardinalnews.org
     feeds:
       - https://cardinalnews.org/feed/
-  - name: Richmond Free Press
+  - name: Style Weekly
     type: free
-    lookback_days: 7          # a weekly
-    home: https://richmondfreepress.com
+    home: https://www.styleweekly.com
     feeds:
-      # The site has no working feed, so this searches Google News for it.
-      - https://news.google.com/rss/search?q=site:richmondfreepress.com+when:7d&hl=en-US&gl=US&ceid=US:en
+      - https://www.styleweekly.com/feed/
+  - name: Richmond BizSense
+    type: free
+    home: https://richmondbizsense.com
+    feeds:
+      - https://richmondbizsense.com/feed/
+    aliases: [BizSense]
+  - name: VPM News
+    type: free
+    home: https://www.vpm.org
+    feeds:
+      # Richmond's public radio newsroom; Google News search, since its feed URL is unknown.
+      - https://news.google.com/rss/search?q=site:vpm.org+when:2d&hl=en-US&gl=US&ceid=US:en
+    aliases: [VPM]
   - name: Literary Hub
     type: free
     lookback_days: 4          # reviews and book lists come out a few times a week
