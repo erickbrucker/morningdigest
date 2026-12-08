@@ -120,6 +120,75 @@ daily_sections:
         feeds: [https://feeds.bbci.co.uk/news/science_and_environment/rss.xml]
     searches: [animals, wildlife]
 
+  # ── Sports tab ──
+  # Sections with "tab: Sports" appear on the Sports tab, under the
+  # scores table, each only on days it has news.
+  - title: DC United
+    tab: Sports
+    count: 2
+    guidance: Real news about DC United (MLS).
+  - title: Manchester City
+    tab: Sports
+    count: 2
+    guidance: Real news about Manchester City.
+  - title: FC Barcelona
+    tab: Sports
+    count: 2
+    guidance: Real news about FC Barcelona.
+  - title: Union Berlin
+    tab: Sports
+    count: 2
+    guidance: Real news about Union Berlin (its own news only, no general Bundesliga coverage).
+  - title: Richmond Kickers
+    tab: Sports
+    count: 2
+    guidance: Real news about the Richmond Kickers (USL League One).
+  - title: MLS
+    tab: Sports
+    count: 2
+    guidance: The biggest MLS news beyond DC United.
+    searches: [MLS soccer]
+  - title: Premier League
+    tab: Sports
+    count: 2
+    guidance: The biggest Premier League news beyond Manchester City.
+    sources:
+      - name: BBC Sport
+        feeds: [https://feeds.bbci.co.uk/sport/football/rss.xml]
+      - name: The Guardian
+        feeds:
+          - https://content.guardianapis.com/search?section=football&order-by=newest
+  - title: La Liga
+    tab: Sports
+    count: 2
+    guidance: The biggest La Liga news beyond FC Barcelona.
+    searches: [La Liga]
+  - title: Champions League
+    tab: Sports
+    count: 2
+    guidance: Champions League results, draws and big stories.
+    searches: [Champions League]
+  - title: World Cup
+    tab: Sports
+    count: 2
+    guidance: News about upcoming World Cups, mainly the 2027 Women's World Cup in Brazil and the 2030 men's World Cup, including qualifying.
+    searches: ['"Women''s World Cup" 2027', '"2030 World Cup"']
+  - title: Boxing
+    tab: Sports
+    count: 3
+    guidance: >
+      The biggest boxing news: fight results, upcoming fights and
+      big storylines. The reader is new to boxing, so prefer pieces
+      that give context over insider gossip.
+    sources:
+      - name: BBC Sport
+        feeds: [https://feeds.bbci.co.uk/sport/boxing/rss.xml]
+      - name: ESPN
+        feeds: [https://www.espn.com/espn/rss/boxing/news]
+      - name: Bad Left Hook
+        feeds: [https://www.badlefthook.com/rss/index.xml]
+    searches: [boxing]
+
 # ── New Music Friday ──────────────────────────────────────────
 # Once a week, a roundup of reviews of new records in these genres,
 # from music critics plus whatever the web search turns up.

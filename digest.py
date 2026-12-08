@@ -52,10 +52,10 @@ USER_AGENT = "Mozilla/5.0 (compatible; MorningDigest/1.0; personal feed reader)"
 PER_FEED_CAP = 30
 PER_SEARCH_CAP = 12
 NATIONAL_CAP = 25
-MAX_ITEMS_TO_AI = 600
+MAX_ITEMS_TO_AI = 650
 # Most stories of each kind sent to Claude, so no one kind (e.g. Friday's music
 # reviews) crowds out the rest. Google's national top stories are always kept.
-TIER_CAPS = {"music": 120, "section": 90, "coverage": 160, "team": 40, "other": 80}
+TIER_CAPS = {"music": 120, "section": 180, "coverage": 160, "team": 50, "other": 120}
 GUARDIAN_API = "https://content.guardianapis.com"
 
 
@@ -848,7 +848,7 @@ Fill these parts, in this order, never using the same story twice:
 
 3. "paid": a roundup from the reader's subscriptions, using [paid] items only. For EACH paid outlet that has items in the list ({paid_names}), pick its best stories on any topic, up to {paid_n} per outlet, so every subscription is represented. Skip trivial items (crosswords, games, recipes, newsletters about newsletters, routine discussion threads). Add "why": a few words on the topic.
 
-4. "interests": a roundup grouped by interest, up to {int_n} stories in total, at most 3 per interest, most important groups first. Prefer [free], [other], [team] and [coverage] sources; new outlets are welcome because the reader uses this to discover good free sources. Use the reader's interest names as group titles, and "Soccer" for team news (up to 2 per team; real news only: results, injuries, transfers, coaching, previews; no betting tips). Use [paid] items here only when nothing else covers something important.
+4. "interests": a roundup grouped by interest, up to {int_n} stories in total, at most 3 per interest, most important groups first. Prefer [free], [other], [team] and [coverage] sources; new outlets are welcome because the reader uses this to discover good free sources. Use the reader's interest names as group titles. Leave out sports and soccer: team, league and boxing news belongs in the daily sections. Use [paid] items here only when nothing else covers something important.
 
 {sections_part}{music_part}
 Rules:
@@ -868,7 +868,7 @@ Return ONLY a JSON object:
  {sections_json}{music_json}"quiet": ["..."]}}"""
 
 SECTIONS_PART = """
-"daily": the reader's daily sections. For each one below, pick its biggest stories of the day, up to the number given, most important first, from any tier (prefer [section] and [free] items, and the most widely covered events). Don't reuse stories from other parts. Use the section's title exactly.
+"daily": the reader's daily sections. For each one below, pick its biggest stories of the day, up to the number given, most important first, from any tier (prefer [section] and [free] items, and the most widely covered events). Don't reuse stories from other parts. Use the section's title exactly. For sports sections: real news only (results, match reports, injuries, transfers, coaching, previews, fights), no betting tips, fantasy advice or clickbait; for a team section, include at least one story whenever the list has any real news about that team.
 {sections}
 """
 
@@ -1080,6 +1080,15 @@ header{padding:18px 0 8px;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:f
 h1{font:700 clamp(34px,6vw,54px)/1 "Newsreader",Georgia,serif;margin:0;letter-spacing:-.01em}
 .mast{padding-top:6px}
 .issue{font:700 16px/1.2 "Newsreader",Georgia,serif;font-variant:small-caps;letter-spacing:.05em;color:var(--ink);text-align:right;padding:8px 0 0;border-top:1px solid var(--ink)}
+.tabs{position:sticky;top:0;z-index:5;display:flex;gap:4px;overflow-x:auto;background:var(--bg);border-bottom:1px solid var(--ink);padding:8px 0;margin-bottom:4px}
+.tabs a{flex:none;padding:8px 14px;min-height:40px;display:inline-flex;align-items:center;border-radius:4px;text-decoration:none;font-weight:700;font-size:15px;color:var(--soft)}
+.tabs a.on{background:var(--ink);color:var(--bg)}
+.pane{display:none}.pane.on{display:block}
+.inside{border-bottom:1px solid var(--ink);padding:4px 0 14px}
+.inside-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px 28px}
+.inside-tab>a{font:700 20px "Newsreader",Georgia,serif;text-decoration:none;color:var(--acc)}
+.inside-tab ul{list-style:none;margin:6px 0 0;padding:0}.inside-tab li{font-size:15px;padding:4px 0;border-top:1px solid var(--hair)}
+.inside-tab .sec{font-weight:700;color:var(--soft);font-size:13px;margin-right:4px}
 .date a.past{color:var(--acc);font-weight:600;text-decoration:none}
 .issues{list-style:none;margin:10px 0;padding:0}.issues li{padding:10px 0;border-top:1px solid var(--hair);display:flex;gap:14px;flex-wrap:wrap;align-items:baseline}
 .issues a{font:700 19px "Newsreader",Georgia,serif;text-decoration:none}.issues span{color:var(--soft);font-size:14px}
@@ -1213,6 +1222,16 @@ def issue_label(cfg: dict, now_local: datetime) -> str:
     return f"Vol. {roman(max(volume, 1))}, No. {number}"
 
 
+TAB_SCRIPT = """<noscript><style>.pane{display:block!important}.tabs{display:none}</style></noscript>
+<script>{
+const panes=[...document.querySelectorAll('.pane')],links=[...document.querySelectorAll('.tabs a')];
+function show(){const want=(location.hash||'#front').slice(1);const name=panes.some(p=>p.dataset.pane===want)?want:'front';
+panes.forEach(p=>p.classList.toggle('on',p.dataset.pane===name));
+links.forEach(a=>a.classList.toggle('on',a.dataset.tab===name));}
+window.addEventListener('hashchange',()=>{show();window.scrollTo(0,0);});show();
+}</script>"""
+
+
 def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
                 scores: list[dict], columns: list[dict] | None = None,
                 comics: list[dict] | None = None, history: dict | None = None) -> str:
@@ -1249,29 +1268,30 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
         parts.append('<section class="roundup"><h2 class="big">From your subscriptions</h2>'
                      + "".join(inner) + "</section>")
     groups = list(d["groups"])
-    if scores and not any(g["title"].strip().lower() == "soccer" for g in groups):
+    tab_of = {str(x.get("title", "")): str(x.get("tab") or "") for x in cfg.get("daily_sections") or []}
+    tab_names = []
+    for x in cfg.get("daily_sections") or []:
+        if x.get("tab") and x["tab"] not in tab_names:
+            tab_names.append(x["tab"])
+    sports_tab = next((t for t in tab_names if t.lower() == "sports"), None)
+    if scores and not sports_tab and not any(g["title"].strip().lower() == "soccer" for g in groups):
         groups.append({"title": "Soccer", "items": []})
     inner = []
     for g in groups:
         inner.append(f'<h3 class="group">{esc(g["title"])}</h3>')
-        if scores and g["title"].strip().lower() == "soccer":
+        if scores and not sports_tab and g["title"].strip().lower() == "soccer":
             inner.append(scores_html(scores))
         inner += [story_html(x) for x in g["items"]]
     if d["quiet"]:
         inner.append(f'<p class="note">Quiet today: {esc(", ".join(d["quiet"]))}.</p>')
     parts.append('<section class="roundup"><h2 class="big">Your interests</h2>' + "".join(inner) + "</section>")
 
+    by_title = {g["title"]: g for g in d.get("daily") or []}
     for g in d.get("daily") or []:
+        if tab_of.get(g["title"]):
+            continue  # shown on its own tab
         parts.append(f'<section class="roundup"><h2 class="big">{esc(g["title"])}</h2>'
                      + "".join(story_html(x, photo=(i == 0)) for i, x in enumerate(g["items"])) + "</section>")
-    if d.get("music"):
-        inner = []
-        for g in d["music"]:
-            inner.append(f'<h3 class="group">{esc(g["title"])}</h3>')
-            inner += [story_html(x) for x in g["items"]]
-        parts.append('<section class="roundup"><h2 class="big">New Music Friday</h2>'
-                     '<p class="note" style="margin-top:0">Reviews of this week\'s new records.</p>'
-                     + "".join(inner) + "</section>")
     parts.append(history_html(history or {}, now_local.date()))
     parts.append(comics_html(comics or [], cfg))
     paid_sources = [s for s in cfg["sources"] if s["type"] == "paid"]
@@ -1282,9 +1302,46 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
     foot += ('<p class="note">Picked and summarized by Claude from your feeds. “New source” marks outlets '
              "that aren't on your list yet.</p></section>")
     parts.append(foot)
+
+    # Tabs: the front page, plus one pane per tab named in the daily sections.
+    panes = []
+    teasers = []
+    for tab in tab_names:
+        slug = re.sub(r"[^a-z0-9]+", "-", tab.lower()).strip("-")
+        inner = []
+        if tab == sports_tab and scores:
+            inner.append('<h3 class="group">Scores and fixtures</h3>' + scores_html(scores))
+        heads = []
+        for x in cfg.get("daily_sections") or []:
+            g = by_title.get(x.get("title"))
+            if x.get("tab") != tab or not g or not g["items"]:
+                continue
+            inner.append(f'<h3 class="group">{esc(g["title"])}</h3>')
+            inner += [story_html(y, photo=(i == 0 and not heads)) for i, y in enumerate(g["items"])]
+            heads += [(g["title"], g["items"][0])]
+        count += sum(len(by_title[x["title"]]["items"]) for x in cfg.get("daily_sections") or []
+                     if x.get("tab") == tab and x.get("title") in by_title)
+        if not inner:
+            inner.append('<p class="note">Nothing in this section today.</p>')
+        panes.append((slug, tab, f'<section class="roundup"><h2 class="big">{esc(tab)}</h2>{"".join(inner)}</section>'))
+        if heads:
+            lines = "".join(f'<li><span class="sec">{esc(t)}</span> {esc(y["item"].title)}</li>' for t, y in heads[:3])
+            teasers.append(f'<div class="inside-tab"><a href="#{slug}">{esc(tab)} →</a><ul>{lines}</ul></div>')
+    if panes:
+        inside = (f'<section class="inside"><h2>Inside today</h2><div class="inside-grid">{"".join(teasers)}</div></section>'
+                  if teasers else "")
+        # The index goes right after the two columns of top stories.
+        parts.insert(parts.index("</div>") + 1, inside)
+        nav = '<nav class="tabs" aria-label="Sections"><a href="#front" data-tab="front">Front page</a>' + "".join(
+            f'<a href="#{slug}" data-tab="{slug}">{esc(name)}</a>' for slug, name, _ in panes) + "</nav>"
+        body = (nav + '<div class="pane" data-pane="front">' + "\n".join(parts) + "</div>"
+                + "".join(f'<div class="pane" data-pane="{slug}">{html_}</div>' for slug, _, html_ in panes)
+                + TAB_SCRIPT)
+    else:
+        body = "\n".join(parts)
     date_line = (f"<b>{esc(date)}</b> · {count} stories picked from {n_items} new"
                  ' · <a class="past" href="issues/">Past issues</a>')
-    return page_shell(cfg["title"], date_line, "\n".join(parts), issue_label(cfg, now_local))
+    return page_shell(cfg["title"], date_line, body, issue_label(cfg, now_local))
 
 
 def mascot_html() -> str:

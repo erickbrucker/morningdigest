@@ -21,6 +21,7 @@ on:
         options:
           - digest
           - feed-check
+          - test
 
 concurrency:
   group: morning-digest
@@ -118,16 +119,29 @@ jobs:
         if: inputs.mode == 'feed-check'
         run: python digest.py --check
 
+      # Test mode: build the whole paper (Claude included) but publish nothing,
+      # notify no one and leave the archive alone.
+      - name: Test build (not published)
+        if: inputs.mode == 'test'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+        run: python digest.py --dry-run
+
       - name: Add past issues to the site
+        if: inputs.mode != 'test'
         run: |
           mkdir -p site/issues
           cp -r archive/issues/. site/issues/ 2>/dev/null || true
 
       - uses: actions/configure-pages@v5
+        if: inputs.mode != 'test'
       - uses: actions/upload-pages-artifact@v5
+        if: inputs.mode != 'test'
         with:
           path: site
       - name: Publish page
+        if: inputs.mode != 'test'
         id: deployment
         continue-on-error: true
         uses: actions/deploy-pages@v5
@@ -140,6 +154,7 @@ jobs:
         uses: actions/deploy-pages@v5
 
       - name: Send notification
+        if: inputs.mode != 'test'
         run: python digest.py --notify
 
       - name: Tell me if it failed
