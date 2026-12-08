@@ -386,7 +386,8 @@ sources:
     lookback_days: 7          # a weekly
     home: https://richmondfreepress.com
     feeds:
-      - https://richmondfreepress.com/feed/
+      # The site has no working feed, so this searches Google News for it.
+      - https://news.google.com/rss/search?q=site:richmondfreepress.com+when:7d&hl=en-US&gl=US&ceid=US:en
   - name: Literary Hub
     type: free
     lookback_days: 4          # reviews and book lists come out a few times a week
