@@ -369,6 +369,24 @@ sources:
     feeds:
       - https://www.theprp.com/feed/
     aliases: [The PRP]
+  # Virginia: free outlets for Richmond and state news.
+  - name: Virginia Mercury
+    type: free
+    home: https://virginiamercury.com
+    feeds:
+      - https://virginiamercury.com/feed/
+    aliases: [The Virginia Mercury]
+  - name: Cardinal News
+    type: free
+    home: https://cardinalnews.org
+    feeds:
+      - https://cardinalnews.org/feed/
+  - name: Richmond Free Press
+    type: free
+    lookback_days: 7          # a weekly
+    home: https://richmondfreepress.com
+    feeds:
+      - https://richmondfreepress.com/feed/
   - name: Literary Hub
     type: free
     lookback_days: 4          # reviews and book lists come out a few times a week
