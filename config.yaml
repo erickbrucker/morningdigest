@@ -170,7 +170,7 @@ daily_sections:
     count: 2
     lookback_days: 3
     guidance: Real news specifically about great apes (chimpanzees, bonobos, gorillas, orangutans), gibbons, and capuchin monkeys. Leave it empty if there isn"t any.
-    searches: ["apes chimpanzees gorillas orangutans", "capuchin monkeys"]
+    searches: ["chimpanzee OR gorilla OR orangutan OR bonobo", "capuchin monkeys"]
   - title: Kangaroos
     tab: Animals
     count: 2

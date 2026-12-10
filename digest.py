@@ -335,6 +335,8 @@ def fetch_feed(feed: Feed, since: datetime) -> FeedResult:
     parsed = feedparser.parse(r.content)
     entries = parsed.entries or []
     if not entries:
+        if feed.is_search and not parsed.bozo:
+            return FeedResult(feed, True, "no results")  # a search with nothing today is normal
         return FeedResult(feed, False, "no stories in feed (may not be a feed address)")
     feed_title = clean((parsed.get("feed") or {}).get("title", ""), 60)
 
