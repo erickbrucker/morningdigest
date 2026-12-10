@@ -263,8 +263,6 @@ daily_sections:
     sources:
       - name: BBC Sport
         feeds: [https://feeds.bbci.co.uk/sport/boxing/rss.xml]
-      - name: ESPN
-        feeds: [https://www.espn.com/espn/rss/boxing/news]
       - name: Bad Left Hook
         feeds: [https://www.badlefthook.com/rss/index.xml]
     searches: [boxing]
@@ -300,8 +298,6 @@ music_roundup:
       feeds: [https://spectrumculture.com/feed/]
     - name: Glide Magazine
       feeds: [https://glidemagazine.com/feed/]
-    - name: AnyDecentMusic
-      feeds: [https://www.anydecentmusic.com/rss.xml, http://www.anydecentmusic.com/rss/new.xml]
     - name: Dying Scene
       feeds: [https://dyingscene.com/feed/]
     - name: No Depression
