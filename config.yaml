@@ -98,7 +98,7 @@ columns:
 # Sections that appear every day with that topic's biggest stories,
 # separate from your interests. Each has its own sources and searches.
 # The order of the tabs across the top, after the front page.
-tabs: [Sports, Animals]
+tabs: [Sports, Animals, Research]
 
 # Animal of the day, shown at the top of the Animals tab: one animal per
 # day from this list (Wikipedia article names), with a fact from its article.
@@ -266,6 +266,75 @@ daily_sections:
       - name: Bad Left Hook
         feeds: [https://www.badlefthook.com/rss/index.xml]
     searches: [boxing]
+
+  # ── Research tab ──
+  # New studies, working papers and reports in the social sciences.
+  # Research comes out slowly, so these look back a week.
+  - title: Political science
+    tab: Research
+    count: 4
+    lookback_days: 7
+    guidance: >
+      New political science research: studies, working papers, white papers
+      and data reports on elections, voting, parties, public opinion,
+      democracy and institutions. Research findings, not op-eds or political news.
+    sources:
+      - name: Good Authority
+        feeds: [https://goodauthority.org/feed/]
+      - name: Brennan Center
+        feeds: [https://www.brennancenter.org/rss.xml]
+      - name: Niskanen Center
+        feeds: [https://www.niskanencenter.org/feed/]
+      - name: Brookings
+        feeds: [https://www.brookings.edu/feed/]
+  - title: Economics
+    tab: Research
+    count: 4
+    lookback_days: 7
+    guidance: >
+      New economics research: NBER and other working papers, central bank
+      research, policy studies (housing, healthcare, labor, trade). Findings,
+      not market news or opinion.
+    sources:
+      - name: NBER
+        feeds: [https://www.nber.org/rss/new.xml]
+      - name: Liberty Street Economics
+        feeds: [https://libertystreeteconomics.newyorkfed.org/feed/]
+      - name: CEPR VoxEU
+        feeds: [https://cepr.org/rss/vox-content]
+      - name: Urban Institute
+        feeds: [https://www.urban.org/rss.xml]
+  - title: Sociology and society
+    tab: Research
+    count: 3
+    lookback_days: 7
+    guidance: >
+      New research on society: sociology, demography, survey data and reports
+      on how Americans live, work, worship and get along.
+    sources:
+      - name: Pew Research Center
+        feeds: [https://www.pewresearch.org/feed/]
+      - name: Phys.org
+        feeds: [https://phys.org/rss-feed/science-news/social-sciences/]
+      - name: The Society Pages
+        feeds: [https://thesocietypages.org/feed/]
+      - name: Contexts
+        feeds: [https://contexts.org/feed/]
+  - title: Psychology
+    tab: Research
+    count: 3
+    lookback_days: 7
+    guidance: >
+      New psychology research: interesting, well-designed studies on behavior,
+      cognition, personality, relationships and political psychology.
+      Skip thin or sensational ones.
+    sources:
+      - name: PsyPost
+        feeds: [https://www.psypost.org/feed/]
+      - name: Medical Xpress
+        feeds: [https://medicalxpress.com/rss-feed/psychology-psychiatry-news/]
+      - name: BPS Research Digest
+        feeds: [https://www.bps.org.uk/research-digest/rss.xml]
 
 # ── New Music Friday ──────────────────────────────────────────
 # Once a week, a roundup of reviews of new records in these genres,
