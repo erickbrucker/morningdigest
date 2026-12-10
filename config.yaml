@@ -297,7 +297,7 @@ daily_sections:
       not market news or opinion.
     sources:
       - name: NBER
-        feeds: [https://back.nber.org/rss/new.xml, "https://news.google.com/rss/search?q=site:nber.org+when:7d&hl=en-US&gl=US&ceid=US:en"]
+        feeds: ["https://news.google.com/rss/search?q=site:nber.org+when:7d&hl=en-US&gl=US&ceid=US:en"]
       - name: Liberty Street Economics
         feeds: [https://libertystreeteconomics.newyorkfed.org/feed/]
       - name: CEPR VoxEU

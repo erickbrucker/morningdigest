@@ -52,10 +52,11 @@ USER_AGENT = "Mozilla/5.0 (compatible; MorningDigest/1.0; personal feed reader)"
 PER_FEED_CAP = 30
 PER_SEARCH_CAP = 12
 NATIONAL_CAP = 25
-MAX_ITEMS_TO_AI = 650
+MAX_ITEMS_TO_AI = 760
 # Most stories of each kind sent to Claude, so no one kind (e.g. Friday's music
 # reviews) crowds out the rest. Google's national top stories are always kept.
-TIER_CAPS = {"music": 120, "section": 180, "coverage": 160, "team": 50, "other": 120}
+TIER_CAPS = {"music": 120, "section": 300, "coverage": 140, "team": 50, "other": 120, "free": 200}
+PER_SECTION_CAP = 18   # newest stories kept for each daily section
 GUARDIAN_API = "https://content.guardianapis.com"
 
 
@@ -556,6 +557,17 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
         seen_titles.add(key_t)
         out.append(it)
     LAST_POOL[:] = out
+    # Each daily section keeps only its newest few, so no section crowds out the others.
+    long_ago = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    by_sec: dict[str, list[Item]] = {}
+    for it in out:
+        if it.tier == "section" and not it.national_rank:
+            by_sec.setdefault(it.topic or "", []).append(it)
+    keep_sec = {id(it) for items in by_sec.values()
+                for it in sorted(items, key=lambda i: i.published or long_ago, reverse=True)[:PER_SECTION_CAP]}
+    out = [it for it in out if it.tier != "section" or it.national_rank or id(it) in keep_sec]
+    # Then every tier gets its share before the overall limit, so the
+    # interest searches at the end of the list aren't the ones cut.
     counts: dict[str, int] = {}
     capped = []
     for it in out:
