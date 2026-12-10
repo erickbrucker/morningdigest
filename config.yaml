@@ -97,11 +97,91 @@ columns:
 # ── Daily sections ────────────────────────────────────────────
 # Sections that appear every day with that topic's biggest stories,
 # separate from your interests. Each has its own sources and searches.
+# The order of the tabs across the top, after the front page.
+tabs: [Sports, Animals]
+
+# Animal of the day, shown at the top of the Animals tab: one animal per
+# day from this list (Wikipedia article names), with a fact from its article.
+animal_fact:
+  tab: Animals
+  animals: [Ring-tailed lemur, Aye-aye, Sifaka, Polar bear, Sun bear, Giant panda,
+    Sloth bear, Sea otter, Giant otter, North American beaver, Eurasian beaver, Llama, Alpaca,
+    Vicuña, Blue whale, Humpback whale, Sperm whale, Orca, Narwhal, Beluga whale, Bottlenose dolphin,
+    Black-tailed prairie dog, Long-eared jerboa, Bonobo, Chimpanzee, Bornean orangutan,
+    Western gorilla, Tufted capuchin, Red kangaroo, Tree-kangaroo, Quokka, Platypus, Octopus,
+    Axolotl, Capybara, Pangolin, Okapi, Tardigrade, Wombat, Red panda, Snow leopard, Hippopotamus,
+    Naked mole-rat, Mantis shrimp, Common raven, Kea, Shoebill, Emperor penguin, Arctic tern,
+    Honey badger, Fennec fox, Star-nosed mole, Slow loris, Manatee, Leatherback sea turtle,
+    Greenland shark, Monarch butterfly, Honey bee, Bactrian camel, Moose]
+
 daily_sections:
-  - title: Animals
-    count: 3
+  # ── Animals tab ──
+  # Each animal shows only on days it has real news; most days, most won't.
+  - title: Lemurs
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about lemurs (any species). Leave it empty if there isn"t any.
+    searches: ["lemur", "lemurs Madagascar"]
+  - title: Bears
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about bears of any kind, including pandas and polar bears. Leave it empty if there isn"t any.
+    searches: ["bears", "bear wildlife"]
+  - title: Otters
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about otters (river and sea otters). Leave it empty if there isn"t any.
+    searches: ["otters"]
+  - title: Beavers
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about beavers. Leave it empty if there isn"t any.
+    searches: ["beavers"]
+  - title: Llamas and alpacas
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about llamas, alpacas, vicuñas and guanacos. Leave it empty if there isn"t any.
+    searches: ["llama OR alpaca", "alpacas"]
+  - title: Whales and dolphins
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about whales, dolphins and porpoises. Leave it empty if there isn"t any.
+    searches: ["whales", "dolphins"]
+  - title: Prairie dogs
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about prairie dogs. Leave it empty if there isn"t any.
+    searches: ["prairie dogs"]
+  - title: Jerboas
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about jerboas. Leave it empty if there isn"t any.
+    searches: ["jerboa"]
+  - title: Apes and capuchin monkeys
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about great apes (chimpanzees, bonobos, gorillas, orangutans), gibbons, and capuchin monkeys. Leave it empty if there isn"t any.
+    searches: ["apes chimpanzees gorillas orangutans", "capuchin monkeys"]
+  - title: Kangaroos
+    tab: Animals
+    count: 2
+    lookback_days: 3
+    guidance: Real news specifically about kangaroos and wallabies. Leave it empty if there isn"t any.
+    searches: ["kangaroos"]
+  - title: Everything else
+    tab: Animals
+    count: 4
     guidance: >
-      The biggest animal news of the day: wildlife and conservation,
+      The biggest other animal news of the day: wildlife and conservation,
       new discoveries about animal behavior, zoos and aquariums, pets,
       and memorable animal stories that are being widely reported.
       Real news, not listicles, ads or recycled viral clips.

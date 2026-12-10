@@ -606,6 +606,64 @@ def fetch_columns(cfg: dict) -> list[dict]:
 WIKI_ONTHISDAY = "https://api.wikimedia.org/feed/v1/wikipedia/en/onthisday/selected/{m:02d}/{d:02d}"
 
 
+def fetch_animal_fact(cfg: dict, today) -> dict | None:
+    """An animal of the day from a list in the config, its Wikipedia summary
+    and photo, and one surprising fact that Claude picks out of the article."""
+    a = cfg.get("animal_fact") or {}
+    names = [str(n) for n in a.get("animals") or []]
+    if not names:
+        return None
+    name = names[today.toordinal() % len(names)]
+    title = name.replace(" ", "_")
+    head = {"User-Agent": USER_AGENT + " (personal news digest)"}
+    try:
+        r = requests.get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{title}", timeout=20, headers=head)
+        r.raise_for_status()
+        summ = r.json()
+        r = requests.get("https://en.wikipedia.org/w/api.php", timeout=20, headers=head, params={
+            "action": "query", "prop": "extracts", "explaintext": 1, "titles": summ.get("title") or name,
+            "format": "json", "formatversion": 2, "redirects": 1})
+        r.raise_for_status()
+        pages = r.json().get("query", {}).get("pages") or [{}]
+        text = (pages[0].get("extract") or summ.get("extract") or "")[:14000]
+    except Exception as ex:
+        print(f"Animal fact failed ({name}): {ex}")
+        return None
+    out = {"name": summ.get("title") or name,
+           "url": ((summ.get("content_urls") or {}).get("desktop") or {}).get("page")
+                  or f"https://en.wikipedia.org/wiki/{title}",
+           "image": (summ.get("thumbnail") or {}).get("source", ""),
+           "blurb": summ.get("description") or "", "fact": ""}
+    try:
+        import anthropic
+        workspace = (os.environ.get("ANTHROPIC_WORKSPACE_ID") or "").strip()
+        client = anthropic.Anthropic(default_headers={"anthropic-workspace-id": workspace} if workspace else None)
+        msg = client.messages.create(
+            model=os.environ.get("CLAUDE_MODEL") or cfg.get("model") or DEFAULT_MODEL, max_tokens=400,
+            messages=[{"role": "user", "content":
+                f"Here is the Wikipedia article on {out['name']}.\n\n{text}\n\n"
+                "Pick the single most surprising or delightful fact in it, one a curious reader "
+                "wouldn't already know, and write it in one or two plain sentences in your own words. "
+                "Use only what the article says. Reply with the fact alone."}])
+        out["fact"] = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text").strip()
+    except Exception as ex:
+        print(f"Animal fact: Claude failed ({ex}); using the summary.")
+    if not out["fact"]:
+        out["fact"] = (summ.get("extract") or "").strip()
+    print(f"Animal of the day: {out['name']} (photo: {'yes' if out['image'] else 'no'})")
+    return out if out["fact"] else None
+
+
+def animal_fact_html(f: dict | None) -> str:
+    if not f:
+        return ""
+    img = (f'<img class="fact-img" src="{esc(f["image"])}" alt="{esc(f["name"])}" loading="lazy">'
+           if f.get("image") else "")
+    return (f'<section class="fact">{img}<div><h3 class="group">Animal of the day: {esc(f["name"])}</h3>'
+            f'<p>{esc(f["fact"])}</p><p class="note">{ext_link(f["url"], "More on Wikipedia")}'
+            " · text and photo from Wikipedia (CC BY-SA)</p></div></section>")
+
+
 def fetch_history(cfg: dict, today) -> dict:
     """The Times's "From the Front Page" for today's date, plus a few of
     Wikipedia's selected events for this date, spread across the centuries."""
@@ -1085,6 +1143,8 @@ h1{font:700 clamp(34px,6vw,54px)/1 "Newsreader",Georgia,serif;margin:0;letter-sp
 .tabs a.on{background:var(--ink);color:var(--bg)}
 .pane{display:none}.pane.on{display:block}
 .inside{border-bottom:1px solid var(--ink);padding:4px 0 14px}
+.fact{display:flex;gap:16px;align-items:flex-start;background:var(--tag);padding:14px;border-radius:6px;margin:10px 0 18px}
+.fact h3.group{margin-top:0}.fact p{margin:6px 0}.fact-img{width:140px;max-width:35%;height:auto;border-radius:4px;flex:none}
 .inside-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px 28px}
 .inside-tab>a{font:700 20px "Newsreader",Georgia,serif;text-decoration:none;color:var(--acc)}
 .inside-tab ul{list-style:none;margin:6px 0 0;padding:0}.inside-tab li{font-size:15px;padding:4px 0;border-top:1px solid var(--hair)}
@@ -1234,7 +1294,8 @@ window.addEventListener('hashchange',()=>{show();window.scrollTo(0,0);});show();
 
 def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
                 scores: list[dict], columns: list[dict] | None = None,
-                comics: list[dict] | None = None, history: dict | None = None) -> str:
+                comics: list[dict] | None = None, history: dict | None = None,
+                animal_fact: dict | None = None) -> str:
     date = now_local.strftime("%A, %B ") + str(now_local.day) + now_local.strftime(", %Y")
     count = (len(d["national"]) + len(d["interests_top"]) + len(d["paid"])
              + sum(len(g["items"]) for g in d["groups"]))
@@ -1273,6 +1334,8 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
     for x in cfg.get("daily_sections") or []:
         if x.get("tab") and x["tab"] not in tab_names:
             tab_names.append(x["tab"])
+    order = [str(t) for t in cfg.get("tabs") or []]
+    tab_names.sort(key=lambda t: order.index(t) if t in order else len(order))
     sports_tab = next((t for t in tab_names if t.lower() == "sports"), None)
     if scores and not sports_tab and not any(g["title"].strip().lower() == "soccer" for g in groups):
         groups.append({"title": "Soccer", "items": []})
@@ -1311,6 +1374,10 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
         inner = []
         if tab == sports_tab and scores:
             inner.append('<h3 class="group">Scores and fixtures</h3>' + scores_html(scores))
+        fact_tab = str((cfg.get("animal_fact") or {}).get("tab") or "")
+        has_fact = bool(animal_fact) and tab == fact_tab
+        if has_fact:
+            inner.append(animal_fact_html(animal_fact))
         heads = []
         for x in cfg.get("daily_sections") or []:
             g = by_title.get(x.get("title"))
@@ -1324,8 +1391,10 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
         if not inner:
             inner.append('<p class="note">Nothing in this section today.</p>')
         panes.append((slug, tab, f'<section class="roundup"><h2 class="big">{esc(tab)}</h2>{"".join(inner)}</section>'))
-        if heads:
+        if heads or has_fact:
             lines = "".join(f'<li><span class="sec">{esc(t)}</span> {esc(y["item"].title)}</li>' for t, y in heads[:3])
+            if has_fact:
+                lines += f'<li><span class="sec">Animal of the day</span> {esc(animal_fact["name"])}</li>'
             teasers.append(f'<div class="inside-tab"><a href="#{slug}">{esc(tab)} →</a><ul>{lines}</ul></div>')
     if panes:
         inside = (f'<section class="inside"><h2>Inside today</h2><div class="inside-grid">{"".join(teasers)}</div></section>'
@@ -1533,7 +1602,8 @@ def main() -> int:
     scores = scoreboard(cfg, now_local.tzinfo)
     comics = fetch_comics(cfg)
     history = fetch_history(cfg, now_local.date())
-    page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics, history)
+    fact = fetch_animal_fact(cfg, now_local.date())
+    page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics, history, fact)
     write_site("index.html", page)
     archive_issue(page, cfg, now_local, LAST_POOL)
     for col in columns:
