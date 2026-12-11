@@ -55,7 +55,7 @@ NATIONAL_CAP = 25
 MAX_ITEMS_TO_AI = 760
 # Most stories of each kind sent to Claude, so no one kind (e.g. Friday's music
 # reviews) crowds out the rest. Google's national top stories are always kept.
-TIER_CAPS = {"music": 120, "section": 300, "coverage": 140, "team": 50, "other": 120, "free": 200}
+TIER_CAPS = {"music": 90, "section": 300, "coverage": 140, "team": 50, "other": 120, "free": 200}
 PER_SECTION_CAP = 18   # newest stories kept for each daily section
 GUARDIAN_API = "https://content.guardianapis.com"
 
@@ -578,7 +578,16 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
                 continue
             counts[it.tier] = counts.get(it.tier, 0) + 1
         capped.append(it)
-    out = capped[:MAX_ITEMS_TO_AI]
+    # Team news and interest searches come last in the order but must not be
+    # the ones cut when the list runs long (Fridays add music), so they're
+    # kept first and the other tiers share the rest of the room.
+    keep = {id(it) for it in capped if it.tier in ("team", "other")}
+    room = MAX_ITEMS_TO_AI - len(keep)
+    for it in capped:
+        if id(it) not in keep and room > 0:
+            keep.add(id(it))
+            room -= 1
+    out = [it for it in capped if id(it) in keep]
     for i, it in enumerate(out, 1):
         it.id = f"s{i}"
     return out
