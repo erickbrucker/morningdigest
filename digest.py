@@ -582,7 +582,8 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
     # the ones cut when the list runs long (Fridays add music), so they're
     # kept first and the other tiers share the rest of the room.
     keep = {id(it) for it in capped if it.tier in ("team", "other")}
-    room = MAX_ITEMS_TO_AI - len(keep)
+    # Music stories on Fridays get room of their own rather than taking others'.
+    room = MAX_ITEMS_TO_AI + sum(it.tier == "music" for it in capped) - len(keep)
     for it in capped:
         if id(it) not in keep and room > 0:
             keep.add(id(it))
