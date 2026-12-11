@@ -1380,6 +1380,14 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
             continue  # shown on its own tab
         parts.append(f'<section class="roundup"><h2 class="big">{esc(g["title"])}</h2>'
                      + "".join(story_html(x, photo=(i == 0)) for i, x in enumerate(g["items"])) + "</section>")
+    if d.get("music"):
+        inner = []
+        for g in d["music"]:
+            inner.append(f'<h3 class="group">{esc(g["title"])}</h3>')
+            inner += [story_html(x) for x in g["items"]]
+        parts.append('<section class="roundup"><h2 class="big">New Music Friday</h2>'
+                     '<p class="note" style="margin-top:0">Reviews of this week\'s new records.</p>'
+                     + "".join(inner) + "</section>")
     parts.append(history_html(history or {}, now_local.date()))
     parts.append(comics_html(comics or [], cfg))
     paid_sources = [s for s in cfg["sources"] if s["type"] == "paid"]
@@ -1606,15 +1614,19 @@ def main() -> int:
     for n, it in enumerate(items, 1):
         it.id = f"s{n}"
     shown = load_shown()
+    # A second run on the same day (a re-run after a fix) shouldn't treat this
+    # morning's stories as old news.
+    today_iso = now_local.date().isoformat()
+    earlier = {k for k, v in shown.items() if v != today_iso}
     for it in items:
-        it.shown_before = it.link in shown
+        it.shown_before = it.link in earlier
     # Columns appear only when the writer has something new: published in the
     # last few days and not on an earlier page.
     new_since = datetime.now(timezone.utc) - timedelta(days=COLUMN_NEW_DAYS)
     for col in columns:
         col["items"] = [dict(x, new=True) for x in col["items"]
                         if x["item"].published and x["item"].published >= new_since
-                        and x["item"].link not in shown]
+                        and x["item"].link not in earlier]
     tiers = {t: sum(it.tier == t for it in items)
              for t in ("paid", "free", "section", "music", "coverage", "team", "other")}
     print(f"Fetched {len(items)} new stories from {sum(r.ok for r in results)} feeds: {tiers}, "
