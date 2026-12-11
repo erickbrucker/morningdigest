@@ -116,76 +116,20 @@ animal_fact:
 
 daily_sections:
   # ── Animals tab ──
-  # Each animal shows only on days it has real news; most days, most won't.
-  - title: Lemurs
+  - title: Animal news
     tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about lemurs (any species). Leave it empty if there isn"t any.
-    searches: ["lemur", "lemurs Madagascar"]
-  - title: Bears
-    tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about bears of any kind, including pandas and polar bears. Leave it empty if there isn"t any.
-    searches: ["bears", "bear wildlife"]
-  - title: Otters
-    tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about otters (river and sea otters). Leave it empty if there isn"t any.
-    searches: ["otters"]
-  - title: Beavers
-    tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about beavers. Leave it empty if there isn"t any.
-    searches: ["beavers"]
-  - title: Llamas and alpacas
-    tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about llamas, alpacas, vicuñas and guanacos. Leave it empty if there isn"t any.
-    searches: ["llama OR alpaca", "alpacas"]
-  - title: Whales and dolphins
-    tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about whales, dolphins and porpoises. Leave it empty if there isn"t any.
-    searches: ["whales", "dolphins"]
-  - title: Prairie dogs
-    tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about prairie dogs. Leave it empty if there isn"t any.
-    searches: ["prairie dogs"]
-  - title: Jerboas
-    tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about jerboas. Leave it empty if there isn"t any.
-    searches: ["jerboa"]
-  - title: Apes and capuchin monkeys
-    tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about great apes (chimpanzees, bonobos, gorillas, orangutans), gibbons, and capuchin monkeys. Leave it empty if there isn"t any.
-    searches: ["chimpanzee OR gorilla OR orangutan OR bonobo", "capuchin monkeys"]
-  - title: Kangaroos
-    tab: Animals
-    count: 2
-    lookback_days: 3
-    guidance: Real news specifically about kangaroos and wallabies. Leave it empty if there isn"t any.
-    searches: ["kangaroos"]
-  - title: Everything else
-    tab: Animals
-    count: 4
-    guidance: >
-      The biggest other animal news of the day: wildlife and conservation,
-      new discoveries about animal behavior, zoos and aquariums, pets,
-      and memorable animal stories that are being widely reported.
-      Real news, not listicles, ads or recycled viral clips.
+    count: 8
+    pool: 80                  # stories Claude chooses from (other sections get 18)
     lookback_days: 2
+    guidance: >
+      The day's best animal news: wildlife and conservation, discoveries about
+      animal behavior, zoos and aquariums, and memorable animal stories.
+      The reader especially loves lemurs, bears, otters, beavers, llamas and
+      alpacas, whales and dolphins, prairie dogs, jerboas, apes and capuchin
+      monkeys, and kangaroos, so when there is real news about animals like
+      these, put it first. Charming and odd animals of any kind are welcome too.
+      Real news, not listicles, ads, pet-product pieces or recycled viral clips.
+      No sports teams named after animals.
     sources:
       - name: The Guardian
         feeds:
@@ -198,7 +142,9 @@ daily_sections:
         feeds: [https://www.smithsonianmag.com/rss/science-nature/]
       - name: BBC News
         feeds: [https://feeds.bbci.co.uk/news/science_and_environment/rss.xml]
-    searches: [animals, wildlife]
+    searches: [animals, wildlife, lemurs, "bears wildlife", otters, beavers, "llama OR alpaca",
+      "whales OR dolphins", "prairie dogs OR jerboa", "chimpanzee OR gorilla OR orangutan OR bonobo OR capuchin",
+      kangaroos]
 
   # ── Sports tab ──
   # Sections with "tab: Sports" appear on the Sports tab, under the

@@ -563,8 +563,9 @@ def merge(results: list[FeedResult], cfg: dict) -> list[Item]:
     for it in out:
         if it.tier == "section" and not it.national_rank:
             by_sec.setdefault(it.topic or "", []).append(it)
-    keep_sec = {id(it) for items in by_sec.values()
-                for it in sorted(items, key=lambda i: i.published or long_ago, reverse=True)[:PER_SECTION_CAP]}
+    sec_caps = {str(d.get("title")): int(d.get("pool") or PER_SECTION_CAP) for d in cfg.get("daily_sections") or []}
+    keep_sec = {id(it) for t, items in by_sec.items()
+                for it in sorted(items, key=lambda i: i.published or long_ago, reverse=True)[:sec_caps.get(t, PER_SECTION_CAP)]}
     out = [it for it in out if it.tier != "section" or it.national_rank or id(it) in keep_sec]
     # Then every tier gets its share before the overall limit, so the
     # interest searches at the end of the list aren't the ones cut.
