@@ -1053,9 +1053,11 @@ def choose(items: list[Item], cfg: dict, music: bool = False) -> dict:
         except anthropic.APIStatusError as ex:
             if ex.status_code < 500 and ex.status_code != 429:
                 raise SystemExit(f"Claude API refused the request: {ex.message}")
+            print(f"Claude attempt {attempt + 1} failed: HTTP {ex.status_code} {ex.message}"[:300])
             last_err = ex
             time.sleep(10 * (attempt + 1))
         except Exception as ex:  # network hiccup or malformed JSON
+            print(f"Claude attempt {attempt + 1} failed: {type(ex).__name__}: {ex}"[:300])
             last_err = ex
             time.sleep(5 * (attempt + 1))
     raise RuntimeError(f"Claude didn't return a usable digest: {last_err}")
