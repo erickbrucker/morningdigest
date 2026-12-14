@@ -98,7 +98,39 @@ columns:
 # Sections that appear every day with that topic's biggest stories,
 # separate from your interests. Each has its own sources and searches.
 # The order of the tabs across the top, after the front page.
-tabs: [Sports, Animals, Research]
+tabs: [Sports, Animals, Research]   # The 100 comes first on its days
+
+# The 100: twice a week, 100 one-line items from everything gathered since
+# the last edition (Monday covers Friday to Sunday, Friday covers Monday to
+# Thursday), plus these regional feeds. About 30-50 cents an edition.
+the_100:
+  title: The 100
+  days: [Monday, Friday]
+  sections: [Africa, Antarctica, Asia, Europe, North America, Oceania, South America,
+    Arts, Science & Technology, Animals]
+  max_stories: 3000
+  sources:
+    - name: The Guardian
+      feeds:
+        - https://content.guardianapis.com/search?tag=world/africa&order-by=newest
+        - https://content.guardianapis.com/search?tag=world/asia-pacific&order-by=newest
+        - https://content.guardianapis.com/search?tag=world/south-and-central-asia&order-by=newest
+        - https://content.guardianapis.com/search?tag=world/middleeast&order-by=newest
+        - https://content.guardianapis.com/search?tag=world/europe-news&order-by=newest
+        - https://content.guardianapis.com/search?tag=world/americas&order-by=newest
+        - https://content.guardianapis.com/search?section=australia-news&order-by=newest
+        - https://content.guardianapis.com/search?section=culture&order-by=newest
+        - https://content.guardianapis.com/search?section=science&order-by=newest
+        - https://content.guardianapis.com/search?section=technology&order-by=newest
+    - name: BBC News
+      feeds:
+        - https://feeds.bbci.co.uk/news/world/africa/rss.xml
+        - https://feeds.bbci.co.uk/news/world/asia/rss.xml
+        - https://feeds.bbci.co.uk/news/world/latin_america/rss.xml
+        - https://feeds.bbci.co.uk/news/world/australia/rss.xml
+        - https://feeds.bbci.co.uk/news/world/europe/rss.xml
+        - https://feeds.bbci.co.uk/news/world/middle_east/rss.xml
+  searches: [Antarctica, "South America", "Pacific Islands"]
 
 # Animal of the day, shown at the top of the Animals tab: one animal per
 # day from this list (Wikipedia article names), with a fact from its article.

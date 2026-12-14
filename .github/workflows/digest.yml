@@ -124,6 +124,7 @@ jobs:
       - name: Test build (not published)
         if: inputs.mode == 'test'
         env:
+          FORCE_100: "1"           # a test run always tries The 100
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
         run: python digest.py --dry-run

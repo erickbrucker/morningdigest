@@ -1061,6 +1061,153 @@ def choose(items: list[Item], cfg: dict, music: bool = False) -> dict:
     raise RuntimeError(f"Claude didn't return a usable digest: {last_err}")
 
 
+# ── The 100 ───────────────────────────────────────────────────
+# Twice a week, 100 one-line items from everything gathered since the last
+# edition (the saved daily story pools), plus regional world feeds.
+
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def hundred_day(cfg: dict, today) -> bool:
+    h = cfg.get("the_100") or {}
+    return WEEKDAYS[today.weekday()] in (h.get("days") or [])
+
+
+def hundred_dates(cfg: dict, today) -> list:
+    """Issue dates this edition covers: the day after the last edition through today.
+    (Each issue holds the previous day's news, so Monday's Sat-Mon issues cover Fri-Sun.)"""
+    days = [WEEKDAYS.index(d) for d in (cfg.get("the_100") or {}).get("days") or []]
+    back = 1
+    while back < 8 and today.fromordinal(today.toordinal() - back).weekday() not in days:
+        back += 1
+    return [today.fromordinal(today.toordinal() - k) for k in range(back - 1, -1, -1)]
+
+
+def hundred_feeds(cfg: dict, hours: float) -> list[Feed]:
+    h = cfg.get("the_100") or {}
+    feeds = []
+    for src in h.get("sources") or []:
+        for url in src.get("feeds") or []:
+            feeds.append(Feed(url=url, source=src["name"], tier="other", lookback_hours=hours,
+                              topic=src.get("region", "")))
+    for q in h.get("searches") or []:
+        days = max(1, round(hours / 24))
+        feeds.append(Feed(url=f"https://news.google.com/rss/search?q={quote_plus(f'{q} when:{days}d')}&hl=en-US&gl=US&ceid=US:en",
+                          source="Google News", tier="other",
+                          is_search=True, lookback_hours=hours, topic=""))
+    return feeds
+
+
+def hundred_rows(cfg: dict, today, today_pool: list[Item], extra: list[Item]) -> list[dict]:
+    """Every story from the covered days, minus sports and music, one per headline."""
+    rows = []
+    root = archive_dir() or (HERE / "archive")
+    for d in hundred_dates(cfg, today)[:-1]:
+        f = root / "pool" / f"{d.isoformat()}.json"
+        try:
+            rows += json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            print(f"The 100: no saved pool for {d}")
+    for it in list(today_pool) + list(extra):
+        rows.append({"title": it.title, "source": it.source, "link": it.link, "tier": it.tier,
+                     "topic": it.topic, "rank": it.national_rank, "coverage": it.coverage,
+                     "summary": it.summary[:240]})
+    sports = {str(x.get("title")) for x in cfg.get("daily_sections") or [] if str(x.get("tab", "")).lower() == "sports"}
+    seen, out = set(), []
+    for r in rows:
+        if r.get("tier") in ("music", "team") or r.get("topic") in sports:
+            continue
+        key = re.sub(r"[^a-z0-9]+", " ", str(r.get("title", "")).lower()).strip()[:90]
+        if not key or key in seen or r.get("link") in seen:
+            continue
+        seen.update({key, r.get("link")})
+        out.append(r)
+    # Widely covered stories first, so a trim keeps them.
+    out.sort(key=lambda r: (-(int(r.get("coverage") or 0)), 0 if r.get("rank") else 1))
+    limit = int((cfg.get("the_100") or {}).get("max_stories") or 3000)
+    return out[:limit]
+
+
+HUNDRED_SYSTEM = """You are assembling "The 100": exactly 100 one-line items covering what happened in the world over the past few days, for one curious, well-read reader. You get a numbered list of headlines gathered over those days.
+
+Sort the 100 into these sections, in this order: {sections}. The split doesn't have to be even: give more items where more happened, but try to have at least one in every section when the list allows (Antarctica may be thin; use science or climate news set there). Place each item by where it happened; arts, science and technology, and animal stories go in their own sections wherever they happened. Middle East goes in Asia; Central America and the Caribbean in North America; Australia, New Zealand and the Pacific in Oceania; Russia in Europe.
+
+Rules:
+- No sports at all.
+- One item per event: merge duplicates, pick the most informative headline's id.
+- Prefer real news with consequences, then the genuinely interesting; skip listicles, ads, horoscopes, podcasts, live blogs about nothing, and opinion pieces.
+- Each line is your own plain, specific sentence of at most about 20 words saying what happened (who, what, where), not a copy of the headline. No editorializing.
+- Use only facts in the headline and summary; don't add any.
+
+Reply with JSON only:
+{{"sections": [{{"title": "Africa", "items": [{{"id": "h12", "line": "..."}}]}}]}}"""
+
+
+def choose_hundred(rows: list[dict], cfg: dict, dates: list) -> list[dict]:
+    import anthropic
+    h = cfg.get("the_100") or {}
+    sections = h.get("sections") or []
+    workspace = (os.environ.get("ANTHROPIC_WORKSPACE_ID") or "").strip()
+    client = anthropic.Anthropic(default_headers={"anthropic-workspace-id": workspace} if workspace else None)
+    model = os.environ.get("CLAUDE_MODEL") or cfg.get("model") or DEFAULT_MODEL
+    span = f"{dates[0].strftime('%A, %B %-d')} to {dates[-1].strftime('%A, %B %-d')}"
+    lines = []
+    for n, r in enumerate(rows, 1):
+        summ = str(r.get("summary") or "").replace("\n", " ")[:120]
+        lines.append(f"h{n} | {r.get('source', '')} | {r.get('title', '')}" + (f" | {summ}" if summ else ""))
+    user = f"Headlines gathered for the issues of {span}:\n" + "\n".join(lines)
+    system = HUNDRED_SYSTEM.format(sections=", ".join(sections))
+    best: list[dict] = []
+    for attempt in range(2):
+        try:
+            with client.messages.stream(model=model, max_tokens=32000, system=system,
+                                        messages=[{"role": "user", "content": user}]) as stream:
+                msg = stream.get_final_message()
+            text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+            usage = getattr(msg, "usage", None)
+            print(f"The 100: Claude attempt {attempt + 1}: {len(rows)} stories, stop_reason={msg.stop_reason}, "
+                  f"tokens in/out={getattr(usage, 'input_tokens', '?')}/{getattr(usage, 'output_tokens', '?')}")
+            plan = extract_json(text)
+            out, used = [], set()
+            for g in plan.get("sections") or []:
+                picked = []
+                for x in g.get("items") or []:
+                    m = re.fullmatch(r"h(\d+)", str(x.get("id", "")).strip())
+                    if not m or not (0 < int(m.group(1)) <= len(rows)) or m.group(1) in used:
+                        continue
+                    used.add(m.group(1))
+                    r = rows[int(m.group(1)) - 1]
+                    picked.append({"line": str(x.get("line") or r.get("title", ""))[:220],
+                                   "link": r.get("link", ""), "source": r.get("source", "")})
+                if picked:
+                    out.append({"title": str(g.get("title", ""))[:40], "items": picked})
+            n = sum(len(g["items"]) for g in out)
+            if n > sum(len(g["items"]) for g in best):
+                best = out
+            if n >= 90:
+                return out
+            raise ValueError(f"only {n} usable items")
+        except Exception as ex:
+            print(f"The 100: attempt {attempt + 1} failed: {ex}")
+            time.sleep(5)
+    # A short edition beats none; a near-empty one isn't worth a tab.
+    return best if sum(len(g["items"]) for g in best) >= 30 else []
+
+
+def hundred_html(groups: list[dict], dates: list) -> str:
+    n, inner = 0, []
+    for g in groups:
+        lis = []
+        for x in g["items"]:
+            n += 1
+            lis.append(f'<li value="{n}">{ext_link(x["link"], x["line"])} <span class="src">{esc(x["source"])}</span></li>')
+        inner.append(f'<h3 class="group">{esc(g["title"])}</h3><ol class="hundred">{"".join(lis)}</ol>')
+    covers = (f"{(dates[0].fromordinal(dates[0].toordinal() - 1)).strftime('%A')} to "
+              f"{(dates[-1].fromordinal(dates[-1].toordinal() - 1)).strftime('%A')}") if dates else ""
+    return (f'<p class="note" style="margin-top:0">{n} things that happened, {esc(covers)}. '
+            "Lines written by Claude from the headlines; links go to the original stories.</p>" + "".join(inner))
+
+
 def group_paid(paid: list[dict], items: list[Item], cfg: dict, used_ids: set[str]) -> list[dict]:
     """Up to N stories per subscription, in the order the subscriptions are listed.
     A subscription with new stories that the AI skipped still gets its newest one."""
@@ -1168,6 +1315,7 @@ h1{font:700 clamp(34px,6vw,54px)/1 "Newsreader",Georgia,serif;margin:0;letter-sp
 .tabs a.on{background:var(--ink);color:var(--bg)}
 .pane{display:none}.pane.on{display:block}
 .inside{border-bottom:1px solid var(--ink);padding:4px 0 14px}
+.hundred{padding-left:2.2em;margin:4px 0 14px}.hundred li{margin:5px 0;line-height:1.4}.hundred .src{color:var(--soft);font-size:.8em}
 .fact{display:flex;gap:16px;align-items:flex-start;background:var(--tag);padding:14px;border-radius:6px;margin:10px 0 18px}
 .fact h3.group{margin-top:0}.fact p{margin:6px 0}.fact-img{width:140px;max-width:35%;height:auto;border-radius:4px;flex:none}
 .inside-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px 28px}
@@ -1320,7 +1468,7 @@ window.addEventListener('hashchange',()=>{show();window.scrollTo(0,0);});show();
 def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems: list[str],
                 scores: list[dict], columns: list[dict] | None = None,
                 comics: list[dict] | None = None, history: dict | None = None,
-                animal_fact: dict | None = None) -> str:
+                animal_fact: dict | None = None, hundred: dict | None = None) -> str:
     date = now_local.strftime("%A, %B ") + str(now_local.day) + now_local.strftime(", %Y")
     count = (len(d["national"]) + len(d["interests_top"]) + len(d["paid"])
              + sum(len(g["items"]) for g in d["groups"]))
@@ -1429,6 +1577,13 @@ def render_page(d: dict, cfg: dict, now_local: datetime, n_items: int, problems:
             if has_fact:
                 lines += f'<li><span class="sec">Animal of the day</span> {esc(animal_fact["name"])}</li>'
             teasers.append(f'<div class="inside-tab"><a href="#{slug}">{esc(tab)} →</a><ul>{lines}</ul></div>')
+    if hundred and hundred.get("groups"):
+        title = hundred.get("title") or "The 100"
+        panes.insert(0, ("the-100", title, f'<section class="roundup"><h2 class="big">{esc(title)}</h2>'
+                      + hundred_html(hundred["groups"], hundred.get("dates") or []) + "</section>"))
+        lines = "".join(f'<li><span class="sec">{esc(g["title"])}</span> {esc(g["items"][0]["line"])}</li>'
+                        for g in hundred["groups"][:2])
+        teasers.insert(0, f'<div class="inside-tab"><a href="#the-100">{esc(title)} →</a><ul>{lines}</ul></div>')
     if panes:
         inside = (f'<section class="inside"><h2>Inside today</h2><div class="inside-grid">{"".join(teasers)}</div></section>'
                   if teasers else "")
@@ -1640,7 +1795,18 @@ def main() -> int:
     comics = fetch_comics(cfg)
     history = fetch_history(cfg, now_local.date())
     fact = fetch_animal_fact(cfg, now_local.date())
-    page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics, history, fact)
+    hundred = None
+    if hundred_day(cfg, now_local.date()) or os.environ.get("FORCE_100") == "1":
+        dates = hundred_dates(cfg, now_local.date())
+        regional = fetch_all(hundred_feeds(cfg, 24 * len(dates) + 12), since)
+        extra = [it for r in regional if r.ok for it in r.items]
+        print(f"The 100: {sum(r.ok for r in regional)} of {len(regional)} regional feeds loaded, {len(extra)} stories"
+              + "".join(f"; failed {r.feed.source} {r.feed.url[:60]} ({r.status})" for r in regional if not r.ok))
+        rows = hundred_rows(cfg, now_local.date(), LAST_POOL, extra)
+        groups = choose_hundred(rows, cfg, dates)
+        print(f"The 100: {sum(len(g['items']) for g in groups)} items in {[(g['title'], len(g['items'])) for g in groups]}")
+        hundred = {"title": (cfg.get("the_100") or {}).get("title") or "The 100", "groups": groups, "dates": dates}
+    page = render_page(digest, cfg, now_local, len(items), problems, scores, columns, comics, history, fact, hundred)
     write_site("index.html", page)
     archive_issue(page, cfg, now_local, LAST_POOL)
     for col in columns:
