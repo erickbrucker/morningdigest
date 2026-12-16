@@ -88,7 +88,7 @@ columns:
   - title: Caro watch
     subtitle: The Years of Lyndon Johnson, Vol. 5
     source: Robert Caro
-    title_words: [caro]
+    title_words: ["robert caro", "caro's", "lyndon johnson", "lbj"]   # plain "caro" matched Caro, Michigan
     feeds:
       - https://news.google.com/rss/search?q=%22Robert+Caro%22+Johnson+when:7d&hl=en-US&gl=US&ceid=US:en
       - https://content.guardianapis.com/search?q=%22Robert%20Caro%22&order-by=newest
