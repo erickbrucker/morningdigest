@@ -108,7 +108,7 @@ the_100:
   days: [Monday, Friday]
   sections: [Africa, Antarctica, Asia, Europe, North America, Oceania, South America,
     Arts, Science & Technology, Animals]
-  max_stories: 3000
+  max_stories: 2500          # most widely covered first; keeps a Friday edition near 50 cents
   sources:
     - name: The Guardian
       feeds:

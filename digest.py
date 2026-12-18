@@ -1171,7 +1171,7 @@ def choose_hundred(rows: list[dict], cfg: dict, dates: list) -> list[dict]:
     span = f"{dates[0].strftime('%A, %B %-d')} to {dates[-1].strftime('%A, %B %-d')}"
     lines = []
     for n, r in enumerate(rows, 1):
-        summ = str(r.get("summary") or "").replace("\n", " ")[:120]
+        summ = str(r.get("summary") or "").replace("\n", " ")[:80]
         lines.append(f"h{n} | {r.get('source', '')} | {r.get('title', '')}" + (f" | {summ}" if summ else ""))
     user = f"Headlines gathered for the issues of {span}:\n" + "\n".join(lines)
     prev = previous_hundred(cfg, dates[-1])
