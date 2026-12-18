@@ -1130,13 +1130,29 @@ def hundred_rows(cfg: dict, today, today_pool: list[Item], extra: list[Item]) ->
     return out[:limit]
 
 
+def previous_hundred(cfg: dict, today) -> list[str]:
+    """The lines of the last edition of The 100, read from its saved issue page."""
+    last = hundred_dates(cfg, today)[0]
+    last = last.fromordinal(last.toordinal() - 1)
+    root = archive_dir() or (HERE / "archive")
+    try:
+        page = (root / "issues" / f"{last.isoformat()}.html").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    out = []
+    for ol in re.findall(r'<ol class="hundred">(.*?)</ol>', page, flags=re.S):
+        out += [html.unescape(re.sub(r"<[^>]+>", "", a)) for a in re.findall(r"<a [^>]*>(.*?)</a>", ol, flags=re.S)]
+    return out
+
+
 HUNDRED_SYSTEM = """You are assembling "The 100": exactly 100 one-line items covering what happened in the world over the past few days, for one curious, well-read reader. You get a numbered list of headlines gathered over those days.
 
 Sort the 100 into these sections, in this order: {sections}. The split doesn't have to be even: give more items where more happened, but try to have at least one in every section when the list allows (Antarctica may be thin; use science or climate news set there). Place each item by where it happened; arts, science and technology, and animal stories go in their own sections wherever they happened. Middle East goes in Asia; Central America and the Caribbean in North America; Australia, New Zealand and the Pacific in Oceania; Russia in Europe.
 
 Rules:
 - No sports at all.
-- One item per event: merge duplicates, pick the most informative headline's id.
+- One item per story: merge duplicates and follow-ups on the same subject (two items about one film, one quake or one trial are one item), picking the most informative headline's id.
+- If the message lists the previous edition, don't repeat those stories; include one again only for a major new development, and then say what's new.
 - Prefer real news with consequences, then the genuinely interesting; skip listicles, ads, horoscopes, podcasts, live blogs about nothing, and opinion pieces.
 - Each line is your own plain, specific sentence of at most about 20 words saying what happened (who, what, where), not a copy of the headline. No editorializing.
 - Use only facts in the headline and summary; don't add any.
@@ -1158,6 +1174,11 @@ def choose_hundred(rows: list[dict], cfg: dict, dates: list) -> list[dict]:
         summ = str(r.get("summary") or "").replace("\n", " ")[:120]
         lines.append(f"h{n} | {r.get('source', '')} | {r.get('title', '')}" + (f" | {summ}" if summ else ""))
     user = f"Headlines gathered for the issues of {span}:\n" + "\n".join(lines)
+    prev = previous_hundred(cfg, dates[-1])
+    if prev:
+        user = ("Already in the previous edition (don't repeat):\n" + "\n".join(f"- {x}" for x in prev)
+                + "\n\n" + user)
+    print(f"The 100: previous edition has {len(prev)} lines")
     system = HUNDRED_SYSTEM.format(sections=", ".join(sections))
     best: list[dict] = []
     for attempt in range(2):
